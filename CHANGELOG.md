@@ -3,6 +3,17 @@
 All notable changes to Cider are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] — 2026-12-05
+
+### Added
+- **Game launchers work.** Programs built on Chromium (CEF, Electron, Qt WebEngine), which is most launchers (HoYoPlay, and other stores and game launchers), opened as a blank white window. Cider's Wine now notices when a program loads Chromium and has it draw in its own process, however the program was started: from Cider, by its installer, or when it restarts itself to update. Steam is unaffected. Set `CIDER_NO_CHROMIUM_FIX=1` to turn it off.
+- **Cider finds what installers and launchers install.** After an installer finishes, the program its shortcuts open (the game or its launcher) comes first in the list, with its real name. When a launcher later installs a game and creates a shortcut, a banner offers to add it to the library.
+
+### Fixed
+- Installers froze when they created a desktop shortcut, and games could freeze the first time they saved to Documents: Wine linked those folders to the Mac's Desktop, Documents, Downloads, Music, Pictures and Movies, macOS asked for permission, and the program waited until someone answered. They are now ordinary folders inside Cider's Windows (existing setups are converted when Cider opens). Installers also no longer leave .lnk files on the Mac's desktop.
+- Installers that unpack a helper program and run it by name (HoYoPlay's "Failed to unzip file") failed when Cider was opened from some terminals or developer tools, which set `NoDefaultCurrentDirectoryInExePath`. Cider no longer passes it to Windows programs.
+- Wine no longer creates Mac apps and menu entries for Windows shortcuts (winemenubuilder is off).
+
 ## [1.5.0] — 2026-12-05
 
 ### Added

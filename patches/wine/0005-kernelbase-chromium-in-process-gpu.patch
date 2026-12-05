@@ -1,0 +1,127 @@
+Cider: Chromium-based programs (CEF, Electron, Qt WebEngine: most game launchers, e.g. HoYoPlay)
+draw their windows from a GPU process, which macOS cannot show in another process's window, so the
+window stays white. When the main process loads Chromium, add --in-process-gpu --disable-gpu
+--disable-gpu-compositing to its command line. Applies to wine-11.21 dlls/kernelbase/process.c.
+
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1320,12 +1320,119 @@
+ /******************************************************************
+  *		init_startup_info
+  */
++/* Cider: programs built on Chromium (CEF, Electron or Qt WebEngine: most game launchers) draw
++ * their windows from a separate GPU process, and macOS can't show what one process draws into
++ * another process's window: the window stays white or black. Doing that drawing inside the main
++ * process fixes it. When the main (browser) process loads Chromium, these switches are added to
++ * its command line, however the program was started (from Cider, by an installer, by a shortcut
++ * or by the program restarting itself after an update). Chromium's own child processes
++ * (--type=...) are left alone, as is anything that already chose (--in-process-gpu, e.g. Steam's
++ * web helper). CIDER_NO_CHROMIUM_FIX=1 turns it off. */
++static const WCHAR cider_chromium_switches[] = L" --in-process-gpu --disable-gpu --disable-gpu-compositing";
++static void *cider_dll_cookie;
++
++static BOOL cider_is_dll( const UNICODE_STRING *name, const WCHAR *dll )
++{
++    UNICODE_STRING str;
++    RtlInitUnicodeString( &str, dll );
++    return name && RtlEqualUnicodeString( name, &str, TRUE );
++}
++
++/* Electron ships ffmpeg.dll next to the app and keeps the app in resources\app.asar. */
++static BOOL cider_is_electron(void)
++{
++    const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
++    WCHAR path[MAX_PATH + 32], *slash;
++    UINT len = image->Length / sizeof(WCHAR);
++
++    if (!len || len >= MAX_PATH) return FALSE;
++    memcpy( path, image->Buffer, len * sizeof(WCHAR) );
++    path[len] = 0;
++    if (!(slash = wcsrchr( path, '\\' ))) return FALSE;
++    lstrcpyW( slash + 1, L"resources\\app.asar" );
++    return RtlDoesFileExists_U( path );
++}
++
++static void cider_add_chromium_switches( BOOL qt )
++{
++    RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
++    UNICODE_STRING env_name, env_value;
++    ANSI_STRING ansi;
++    WCHAR *cmd;
++    SIZE_T len;
++
++    RtlInitUnicodeString( &env_name, L"CIDER_NO_CHROMIUM_FIX" );
++    env_value.Length = env_value.MaximumLength = 0;
++    env_value.Buffer = NULL;
++    if (RtlQueryEnvironmentVariable_U( NULL, &env_name, &env_value ) != STATUS_VARIABLE_NOT_FOUND) return;
++
++    if (qt)
++    {
++        /* Qt WebEngine also reads its Chromium switches from the environment. */
++        RtlInitUnicodeString( &env_name, L"QTWEBENGINE_CHROMIUM_FLAGS" );
++        if (RtlQueryEnvironmentVariable_U( NULL, &env_name, &env_value ) == STATUS_VARIABLE_NOT_FOUND)
++        {
++            RtlInitUnicodeString( &env_value, cider_chromium_switches + 1 );
++            RtlSetEnvironmentVariable( NULL, &env_name, &env_value );
++        }
++    }
++
++    if (!command_lineW || wcsstr( command_lineW, L"--type=" ) || wcsstr( command_lineW, L"--in-process-gpu" )) return;
++    len = lstrlenW( command_lineW ) + ARRAY_SIZE(cider_chromium_switches);
++    if (!(cmd = RtlAllocateHeap( GetProcessHeap(), 0, len * sizeof(WCHAR) ))) return;
++    lstrcpyW( cmd, command_lineW );
++    lstrcatW( cmd, cider_chromium_switches );
++    TRACE( "Chromium: %s\n", debugstr_w(cmd) );
++
++    command_lineW = cmd;
++    params->CommandLine.Buffer = cmd;
++    params->CommandLine.Length = lstrlenW( cmd ) * sizeof(WCHAR);
++    params->CommandLine.MaximumLength = len * sizeof(WCHAR);
++    if (!RtlUnicodeStringToAnsiString( &ansi, &params->CommandLine, TRUE )) command_lineA = ansi.Buffer;
++}
++
++/* Returns 1 for Chromium, 2 for Qt WebEngine (also Chromium), 0 otherwise. */
++static int cider_chromium_kind( const UNICODE_STRING *name )
++{
++    if (cider_is_dll( name, L"libcef.dll" ) || cider_is_dll( name, L"chrome_elf.dll" )) return 1;
++    if (cider_is_dll( name, L"Qt5WebEngineCore.dll" ) || cider_is_dll( name, L"Qt6WebEngineCore.dll" )) return 2;
++    if (cider_is_dll( name, L"ffmpeg.dll" ) && cider_is_electron()) return 1;
++    return 0;
++}
++
++static void CALLBACK cider_dll_loaded( ULONG reason, LDR_DLL_NOTIFICATION_DATA *data, void *context )
++{
++    int kind;
++    if (reason != LDR_DLL_NOTIFICATION_REASON_LOADED) return;
++    if ((kind = cider_chromium_kind( data->Loaded.BaseDllName ))) cider_add_chromium_switches( kind == 2 );
++}
++
++static void cider_watch_chromium(void)
++{
++    static const WCHAR * const dlls[] = { L"libcef.dll", L"chrome_elf.dll", L"Qt5WebEngineCore.dll",
++                                         L"Qt6WebEngineCore.dll", L"ffmpeg.dll" };
++    UNICODE_STRING name;
++    HMODULE module;
++    unsigned int i;
++
++    /* DLLs the program imports directly are already loaded by now. */
++    for (i = 0; i < ARRAY_SIZE(dlls); i++)
++    {
++        int kind;
++        RtlInitUnicodeString( &name, dlls[i] );
++        if (LdrGetDllHandle( NULL, 0, &name, &module )) continue;
++        if ((kind = cider_chromium_kind( &name ))) cider_add_chromium_switches( kind == 2 );
++    }
++    LdrRegisterDllNotification( 0, cider_dll_loaded, NULL, &cider_dll_cookie );
++}
++
+ void init_startup_info( RTL_USER_PROCESS_PARAMETERS *params )
+ {
+     ANSI_STRING ansi;
+ 
+     command_lineW = params->CommandLine.Buffer;
+     if (!RtlUnicodeStringToAnsiString( &ansi, &params->CommandLine, TRUE )) command_lineA = ansi.Buffer;
++    cider_watch_chromium();
+ }
+ 
+ 

@@ -25,9 +25,14 @@ struct RootView: View {
                     InstallerBanner(job: job)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if let found = model.foundGame, !model.showOnboarding {
+                    FoundGameBanner(found: found)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
             .padding(.bottom, 28)
             .animation(.spring(duration: 0.45), value: model.installer)
+            .animation(.spring(duration: 0.45), value: model.foundGame)
         }
         .overlay {
             if let busy = model.busyMessage {
@@ -358,5 +363,32 @@ struct UninstallSheet: View {
         let p = url.resolvingSymlinksInPath().path
         if p.hasPrefix(c) { return "C:" + p.dropFirst(c.count).replacingOccurrences(of: "/", with: "\\") }
         return p.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+    }
+}
+
+/// A game a launcher installed (found through the shortcut it created): add it to the library?
+struct FoundGameBanner: View {
+    @Environment(AppModel.self) private var model
+    let found: AppModel.FoundGame
+
+    var body: some View {
+        HStack(spacing: 14) {
+            IconBadge(symbol: "sparkles", color: .ciderDeep, size: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("New game found: \(found.name)").font(.callout.weight(.semibold))
+                Text("It was installed in Cider's Windows. Add it to your library to play it from here.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Not Now") { model.dismissFoundGame() }
+                .buttonStyle(.glassyCompact)
+            Button("Add") { model.addFoundGame() }
+                .buttonStyle(.prominent)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 620)
+        .glassSurface(cornerRadius: 18)
     }
 }

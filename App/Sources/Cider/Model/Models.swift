@@ -158,6 +158,9 @@ struct PersistentState: Codable, Sendable {
     var customGames: [CustomGame]?
     /// Cover images chosen by the user: game id → file name in `covers/`.
     var covers: [String: String]?
+    /// Windows shortcuts Cider has already looked at (lowercased .lnk paths), so a game a
+    /// launcher installed is offered only once.
+    var seenShortcuts: [String]?
 
     static func load(from url: URL) -> PersistentState {
         guard let data = try? Data(contentsOf: url) else { return PersistentState() }

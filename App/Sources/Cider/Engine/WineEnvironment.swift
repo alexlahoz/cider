@@ -26,6 +26,10 @@ final class WineEnvironment: @unchecked Sendable {
         for key in env.keys where key.hasPrefix("WINE") || key.hasPrefix("DXMT") || key.hasPrefix("MTL_") || key.hasPrefix("CIDER_RESIZABLE") || key.hasPrefix("CIDER_RENDER") {
             env.removeValue(forKey: key)
         }
+        // Windows programs see the Mac's environment. This one (set by some shells and developer
+        // tools) stops programs from being found in the current folder, which installers rely on
+        // when they unpack a helper (HoYoPlay's 7z.exe) and run it by name.
+        env.removeValue(forKey: "NoDefaultCurrentDirectoryInExePath")
         env["WINEPREFIX"] = paths.prefix.path
         env["WINEDEBUG"] = "-all"
         env["WINEMSYNC"] = options.msync ? "1" : "0"
@@ -37,6 +41,9 @@ final class WineEnvironment: @unchecked Sendable {
         }
         env["PATH"] = paths.wineRoot.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
         for (k, v) in options.extra { env[k] = v }
+        // winemenubuilder turns Windows shortcuts into Mac apps and menu entries: never wanted.
+        let overrides = [env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d"].compactMap { $0 }.filter { !$0.isEmpty }
+        env["WINEDLLOVERRIDES"] = overrides.joined(separator: ";")
         return env
     }
 
@@ -130,6 +137,28 @@ final class WineEnvironment: @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 if p.isRunning { p.terminate() }
             }
+        }
+    }
+
+    // MARK: user folders
+
+    /// Wine links the Windows user's Desktop, Documents, Downloads, Music, Pictures and Videos
+    /// to the Mac's own folders. macOS protects those, so the first time a program writes there
+    /// (an installer creating a desktop shortcut, a game saving to Documents) macOS asks for
+    /// permission and the program waits, frozen, until someone answers. Each becomes a normal
+    /// folder inside Cider's Windows instead. The placeholder file keeps Wine from turning an
+    /// empty folder back into a link when it updates the prefix.
+    func isolateUserFolders() {
+        let fm = FileManager.default
+        let home = paths.driveC.appendingPathComponent("users/\(NSUserName())", isDirectory: true)
+        for name in ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"] {
+            let url = home.appendingPathComponent(name, isDirectory: true)
+            let isLink = (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil
+            if isLink { try? fm.removeItem(at: url) }
+            guard isLink || !fm.fileExists(atPath: url.path) else { continue }
+            try? fm.createDirectory(at: url, withIntermediateDirectories: true)
+            fm.createFile(atPath: url.appendingPathComponent("desktop.ini").path, contents: Data("[.ShellClassInfo]\r\n".utf8))
+            appendLog("User folder \(name) is now inside Cider's Windows")
         }
     }
 

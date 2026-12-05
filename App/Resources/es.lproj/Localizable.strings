@@ -178,6 +178,7 @@
 "Installing Steam…" = "Instalando Steam…";
 "Installing. Cider will restart by itself." = "Instalando. Cider se reiniciará solo.";
 "Is this an installer?" = "¿Es un instalador?";
+"It was installed in Cider's Windows. Add it to your library to play it from here." = "Se ha instalado en el Windows de Cider. Añádelo a tu biblioteca para jugar desde aquí.";
 "Its files are outside Cider, so they stay where they are. You can add it again any time." = "Sus archivos están fuera de Cider, así que se quedan donde están. Puedes volver a añadirlo cuando quieras.";
 "Just now" = "Ahora mismo";
 "Keep Installing" = "Seguir instalando";
@@ -198,8 +199,10 @@
 "Name" = "Nombre";
 "Neatly contained" = "Todo en su sitio";
 "Never" = "Nunca";
+"New game found: %@" = "Juego nuevo encontrado: %@";
 "No Steam" = "Sin Steam";
 "No games match this filter." = "No hay juegos con este filtro.";
+"Not Now" = "Ahora no";
 "Not created" = "Sin crear";
 "Not fully installed" = "No está instalado del todo";
 "Not installed" = "No instalada";

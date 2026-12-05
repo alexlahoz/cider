@@ -79,6 +79,7 @@ Cider.app (SwiftUI)
 
 - **Wine** runs the PC game; a private prefix lives in `~/Library/Application Support/Cider/`.
 - **winemac.so** is rebuilt from the Wine 11.21 sources with visible symbols (needed by DXMT) and four small patches in [`patches/wine`](patches/wine): macOS window controls on game windows, a configurable render scale, and two fixes for scaled full-screen rendering.
+- **kernelbase.dll** is rebuilt with one more patch: programs built on Chromium (most game launchers) draw in their own process, otherwise their windows stay blank on macOS.
 - **DXMT** is built from [`notpop/dxmt@924a607`](https://github.com/notpop/dxmt) plus the patches in [`patches/dxmt`](patches/dxmt).
 - **Steam** is never bundled: Cider downloads the official installer from Valve. Its embedded browser runs through a tiny wrapper ([`runtime-src/steamwebhelper`](runtime-src/steamwebhelper)) in single-process, software mode — otherwise it paints black under Wine.
 

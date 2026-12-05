@@ -390,4 +390,8 @@ ES = {
     'Uninstalling %@…': 'Desinstalando %@…',
     'Uninstall…': 'Desinstalar…',
     'Use the Original Cover': 'Usar la carátula original',
+    # Games found through shortcuts
+    "It was installed in Cider's Windows. Add it to your library to play it from here.": 'Se ha instalado en el Windows de Cider. Añádelo a tu biblioteca para jugar desde aquí.',
+    'New game found: %@': 'Juego nuevo encontrado: %@',
+    'Not Now': 'Ahora no',
 }

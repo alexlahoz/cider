@@ -101,6 +101,10 @@ final class AppModel {
         startMonitor()
         Self.current = self
         if !demoMode { updater.checkOnLaunch() }
+        if !demoMode, paths.prefixExists {
+            let wine = wine
+            Task.detached(priority: .utility) { wine.isolateUserFolders() }
+        }
     }
 
     // MARK: settings
@@ -240,6 +244,8 @@ final class AppModel {
                 showToast(String(localized: "\(game.name) didn't open. Check the Steam window."), error: true)
             }
         }
+        scanCounter += 1
+        if scanCounter % 4 == 0 { await scanForNewGames() }
         if let stamp = libraryStamp, stamp != lastLibraryStamp {
             lastLibraryStamp = stamp
             reloadLibrary()
@@ -342,6 +348,11 @@ final class AppModel {
     var installerRunning: Bool { installer != nil }
     /// Executables an installer just created, offered to the user to add.
     var installerResults: [URL]? = nil
+    /// Names of the installer's shortcuts, for the programs they open.
+    var installerNames: [URL: String] = [:]
+    /// A game a launcher installed, offered in a banner.
+    var foundGame: FoundGame?
+    private var scanCounter = 0
     /// How the last installer ended, for the results sheet.
     var installerOutcome = InstallerOutcome(name: "", exitCode: 0)
     /// A file the user picked that looks like an installer: install it, or add it as a game?
@@ -384,7 +395,7 @@ final class AppModel {
 
     /// Adds a Windows executable to the library (name guessed, artwork looked up on Steam)
     /// and opens its page.
-    func addCustomGame(exe: URL) {
+    func addCustomGame(exe: URL, name: String? = nil) {
         guard exe.pathExtension.lowercased() == "exe" else {
             showToast(String(localized: "Choose the game's .exe file."), error: true); return
         }
@@ -400,7 +411,7 @@ final class AppModel {
             withAnimation(.spring(duration: 0.55, bounce: 0.15)) { selectedGameID = existing.numericID }
             return
         }
-        let game = CustomGame(name: Self.guessName(for: exe), exePath: exe.path)
+        let game = CustomGame(name: name ?? Self.guessName(for: exe), exePath: exe.path)
         state.customGames = (state.customGames ?? []) + [game]
         games = (games + [game.asGame]).sorted { $0.sortName < $1.sortName }
         reloadLibrary()
@@ -697,16 +708,25 @@ final class AppModel {
         let deadline = Date().addingTimeInterval(3 * 3600)
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         var found: [URL] = []
+        var shortcuts: [Shortcuts.Shortcut] = []
+        var createdLinks: [URL] = []
         while true {
-            let (new, helpers) = await Task.detached(priority: .utility) {
-                (snapshot.newExecutables(paths: paths), snapshot.newProcesses())
+            let (new, helpers, links, created) = await Task.detached(priority: .utility) {
+                let created = Shortcuts.files(paths).filter { $0.modified >= snapshot.started.addingTimeInterval(-5) }.map(\.url)
+                return (snapshot.newExecutables(paths: paths), snapshot.newProcesses(), Shortcuts.resolve(created, paths: paths), created)
             }.value
-            found = new
+            // What the installer's shortcuts open comes first: that's the game or its launcher.
+            shortcuts = links
+            createdLinks = created
+            let linked = links.map(\.target)
+            found = linked + new.filter { exe in !linked.contains { $0.path.lowercased() == exe.resolvingSymlinksInPath().path.lowercased() } }
             // Some installers hand over to another setup program and close: wait for it.
             if !new.isEmpty || helpers.isEmpty || installerCancelled || Date() > deadline { break }
             installer?.phase = .waiting
             try? await Task.sleep(nanoseconds: 3_000_000_000)
         }
+        // The installer's own shortcuts are covered by the results sheet, not offered again.
+        markShortcutsSeen(createdLinks)
         installer = nil
         installerSnapshot = nil
         finishInstallerCleanup()
@@ -715,9 +735,61 @@ final class AppModel {
             return
         }
         installerOutcome = InstallerOutcome(name: job.name, exitCode: status)
+        installerNames = Dictionary(shortcuts.map { ($0.target, $0.name) }, uniquingKeysWith: { a, _ in a })
         installerResults = found
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    // MARK: games installed by launchers
+
+    /// A program a launcher (or anything else) installed, found through the shortcut it created.
+    struct FoundGame: Identifiable, Equatable {
+        var id: URL { shortcut }
+        let name: String
+        let exe: URL
+        let shortcut: URL
+    }
+
+    func markShortcutsSeen(_ files: [URL]) {
+        var seen = Set(state.seenShortcuts ?? [])
+        let before = seen.count
+        for f in files { seen.insert(f.path.lowercased()) }
+        if seen.count != before || state.seenShortcuts == nil { state.seenShortcuts = Array(seen).sorted() }
+    }
+
+    /// Looks for new shortcuts in Cider's Windows (desktop, Start menu). The first time, the
+    /// ones already there are only remembered.
+    func scanForNewGames() async {
+        guard installer == nil, installerResults == nil, foundGame == nil, !showOnboarding else { return }
+        let paths = paths
+        let seen = Set(state.seenShortcuts ?? [])
+        let firstScan = state.seenShortcuts == nil
+        let files = await Task.detached(priority: .utility) { Shortcuts.files(paths).map(\.url) }.value
+        let new = files.filter { !seen.contains($0.path.lowercased()) }
+        guard !new.isEmpty else { if firstScan { state.seenShortcuts = [] }; return }
+        if firstScan { markShortcutsSeen(new); return }
+        let resolved = await Task.detached(priority: .utility) { Shortcuts.resolve(new, paths: paths) }.value
+        let library = Set(games.compactMap { $0.customExe.map { ProcessScanner.canonicalPath($0.path).lowercased() } })
+        // Shortcuts to programs not installed yet (a launcher still downloading) wait for later.
+        let pending = new.filter { file in !resolved.contains { $0.file == file } && Self.shortcutTargetMissing(file, paths: paths) }
+        markShortcutsSeen(new.filter { !pending.contains($0) })
+        guard let first = resolved.first(where: { !library.contains($0.target.path.lowercased()) }) else { return }
+        foundGame = FoundGame(name: first.name, exe: first.target, shortcut: first.file)
+    }
+
+    private nonisolated static func shortcutTargetMissing(_ file: URL, paths: CiderPaths) -> Bool {
+        guard let data = try? Data(contentsOf: file), let win = Shortcuts.target(of: data),
+              let url = paths.unixPath(forWindowsPath: win) else { return false }
+        return url.pathExtension.lowercased() == "exe" && !FileManager.default.fileExists(atPath: url.path)
+    }
+
+    func addFoundGame() {
+        guard let g = foundGame else { return }
+        foundGame = nil
+        addCustomGame(exe: g.exe, name: g.name)
+    }
+
+    func dismissFoundGame() { foundGame = nil }
 
     nonisolated static func installedExecutables(in paths: CiderPaths) -> Set<URL> {
         let c = paths.driveC

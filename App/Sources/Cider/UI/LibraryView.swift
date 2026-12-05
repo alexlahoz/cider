@@ -908,7 +908,7 @@ struct InstallerResultsSheet: View {
             if !results.isEmpty {
                 List(results, id: \.self, selection: $selection) { url in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(AppModel.guessName(for: url)).font(.body.weight(.semibold))
+                        Text(model.installerNames[url] ?? AppModel.guessName(for: url)).font(.body.weight(.semibold))
                         Text(url.resolvingSymlinksInPath().path
                             .replacingOccurrences(of: model.paths.driveC.resolvingSymlinksInPath().path, with: "C:"))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -934,7 +934,7 @@ struct InstallerResultsSheet: View {
                     .keyboardShortcut(.cancelAction)
                 if !results.isEmpty {
                     Button("Add") {
-                        if let selection { model.addCustomGame(exe: selection) }
+                        if let selection { model.addCustomGame(exe: selection, name: model.installerNames[selection]) }
                         dismiss()
                     }
                     .buttonStyle(.prominent)

@@ -123,6 +123,7 @@ final class SteamManager: @unchecked Sendable {
         "Language"="\(language)"
         """)
         installWinemetal()
+        wine.isolateUserFolders()
     }
 
     /// DXMT's PE side must also be present in system32.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds Cider's Windows runtime into build/runtime/:
-#   wine/                Wine 11.21 (Gcenx build) + winemac.so rebuilt with visible symbols + DXMT
+#   wine/                Wine 11.21 (Gcenx build) + patched winemac.so and kernelbase.dll + DXMT
 #   steamwebhelper.exe   our wrapper around Steam's CEF browser
 #   licenses/            notices for everything we redistribute
 #
@@ -75,7 +75,9 @@ GCENX_WINE="$SRC/gcenx/Wine Devel.app/Contents/Resources/wine"
 # Cache key: our winemac patches.
 WINE_PATCH_ID=$(cat "$ROOT"/patches/wine/*.patch 2>/dev/null | shasum | cut -c1-10)
 WINEMAC="$TP/cache/winemac-$WINE_PATCH_ID.so"
-if [ ! -f "$WINEMAC" ]; then
+# kernelbase.dll with our patch: Chromium-based launchers draw in their main process (see the patch).
+KERNELBASE="$TP/cache/kernelbase-$WINE_PATCH_ID.dll"
+if [ ! -f "$WINEMAC" ] || [ ! -f "$KERNELBASE" ]; then
   fetch "$WINE_SRC_URL" "$DL/wine-$WINE_VER.tar.xz"
   if [ ! -f "$SRC/wine-$WINE_VER/configure" ]; then
     log "Extracting Wine $WINE_VER sources"
@@ -92,7 +94,7 @@ if [ ! -f "$WINEMAC" ]; then
   mkdir -p "$SRC/wine-$WINE_VER/build"
   pushd "$SRC/wine-$WINE_VER/build" >/dev/null
   if [ ! -f Makefile ]; then
-    log "Configuring Wine (x86_64, only to build winemac.so)"
+    log "Configuring Wine (x86_64, to build winemac.so and kernelbase.dll)"
     # CC must carry -arch x86_64 explicitly, otherwise configure mixes arm64/i386 headers.
     arch -x86_64 ../configure \
       --enable-win64 --disable-tests \
@@ -109,6 +111,9 @@ if [ ! -f "$WINEMAC" ]; then
   log "winemac.so exports $n symbols"
   [ "$n" -ge 100 ] || { echo "winemac.so still hides its symbols" >&2; exit 1; }
   mkdir -p "$TP/cache"; cp dlls/winemac.drv/winemac.so "$WINEMAC"
+  log "Building kernelbase.dll"
+  arch -x86_64 make -j"$JOBS" dlls/kernelbase/x86_64-windows/kernelbase.dll >>"$TP/wine-make.log" 2>&1
+  x86_64-w64-mingw32-strip --strip-debug -o "$KERNELBASE" dlls/kernelbase/x86_64-windows/kernelbase.dll
   popd >/dev/null
 fi
 
@@ -210,6 +215,7 @@ cp -cR "$GCENX_WINE" "$OUT/wine"
 rm -rf "$OUT/wine/share/wine/mono" "$OUT/wine/share/wine/gecko"
 # winemac.so with exported symbols (needed by DXMT)
 cp "$WINEMAC" "$OUT/wine/lib/wine/x86_64-unix/winemac.so"
+cp "$KERNELBASE" "$OUT/wine/lib/wine/x86_64-windows/kernelbase.dll"
 # DXMT as builtin 64-bit Direct3D 10/11 + DXGI. 32-bit keeps Wine's wined3d.
 cp "$DXMT_OUT/x86_64-unix/winemetal.so" "$OUT/wine/lib/wine/x86_64-unix/"
 cp "$DXMT_OUT"/x86_64-windows/*.dll "$OUT/wine/lib/wine/x86_64-windows/"

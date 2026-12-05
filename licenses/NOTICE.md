@@ -21,8 +21,10 @@ No Apple D3DMetal / Game Porting Toolkit components are included.
   and the patches included in this folder: `0001-winemac-resizable-game-windows.patch` (macOS
   minimize/resize/full-screen controls on game windows), `0002-winemac-render-scale.patch`
   (optional lower render resolution, scaled up by macOS) and
-  `0003-winemac-metal-view-keeps-contents-scale.patch`. Exact build commands:
-  `scripts/build-runtime.sh`.
+  `0003-winemac-metal-view-keeps-contents-scale.patch`. `lib/wine/x86_64-windows/kernelbase.dll`
+  is rebuilt from the same sources with `0005-kernelbase-chromium-in-process-gpu.patch` (programs
+  built on Chromium draw in their main process, so launchers don't open as blank windows).
+  Exact build commands: `scripts/build-runtime.sh`.
 - Wine Mono and Wine Gecko are **not** included.
 - Libraries shipped inside the Gcenx build keep their own licenses: GStreamer (LGPL-2.1),
   GnuTLS / nettle / libtasn1 / p11-kit / libunistring / libidn2 (LGPL), FreeType (FTL/GPL-2),
