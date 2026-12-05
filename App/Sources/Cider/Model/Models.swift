@@ -156,6 +156,8 @@ struct PersistentState: Codable, Sendable {
     var lastSession: SteamSession?
     var settingsVersion: Int?
     var customGames: [CustomGame]?
+    /// Cover images chosen by the user: game id → file name in `covers/`.
+    var covers: [String: String]?
 
     static func load(from url: URL) -> PersistentState {
         guard let data = try? Data(contentsOf: url) else { return PersistentState() }

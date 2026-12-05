@@ -86,10 +86,11 @@ struct LibraryView: View {
         }
         .dropDestination(for: URL.self) { urls, _ in
             let exes = urls.filter { ["exe", "msi"].contains($0.pathExtension.lowercased()) }
-            guard !exes.isEmpty else { return false }
-            for url in exes {
-                if url.pathExtension.lowercased() == "msi" { model.runInstaller(url) } else { model.addCustomGame(exe: url) }
+            guard !exes.isEmpty else {
+                if !urls.isEmpty { model.showToast(String(localized: "Drop a game's .exe file, or an installer (.exe, .msi)."), error: true) }
+                return false
             }
+            for url in exes { model.addFromFile(url) }
             return true
         }
         .sheet(isPresented: Binding(get: { model.installerResults != nil }, set: { if !$0 { model.installerResults = nil } })) {
@@ -174,6 +175,7 @@ struct LibraryView: View {
 
 /// Fills the window with the featured art's dominant colour, fading into the window background.
 struct AmbientBackground: View {
+    @Environment(AppModel.self) private var model
     let game: Game?
     @Environment(\.colorScheme) private var scheme
     @State private var tint: Color = .clear
@@ -190,9 +192,12 @@ struct AmbientBackground: View {
                            center: UnitPoint(x: 0.85, y: 0.15), startRadius: 0, endRadius: 700)
         }
         .ignoresSafeArea()
-        .task(id: game?.appID) {
+        .task(id: "\(game?.appID ?? 0)-\(game.flatMap { model.coverURL(for: $0)?.lastPathComponent } ?? "")") {
             guard let game else { tint = .clear; return }
             var img = await ArtworkStore.shared.image(appID: game.artID, kind: .hero)
+            if img == nil, let url = model.coverURL(for: game) {
+                img = await Task.detached(priority: .utility) { NSImage(contentsOf: url) }.value
+            }
             if img == nil { img = await ArtworkStore.shared.image(appID: game.artID, kind: .cover) }
             guard let img, let c = AmbientColor.color(for: img, key: game.appID) else { return }
             withAnimation(.easeInOut(duration: 0.8)) { tint = Color(nsColor: c) }
@@ -217,7 +222,7 @@ struct ImmersiveHeader: View {
                 let minY = geo.frame(in: .global).minY
                 ArtworkImage(appID: game.artID, kind: .hero) {
                     ArtworkImage(appID: game.artID, kind: .header) {
-                        GeneratedPoster(name: game.name, seed: game.appID, showTitle: false)
+                        CoverBackdrop(game: game)
                     }
                 }
                 .frame(width: geo.size.width, height: height + max(0, minY))
@@ -608,10 +613,15 @@ struct GameCard: View {
             Button("View Details", action: onOpen)
             Divider()
             Button("Show in Finder") { model.reveal(game.customExe ?? game.installDir) }
-            if game.isCustom {
-                Button("Remove from Cider", role: .destructive) { model.removeCustomGame(game) }
-            } else {
+            if !game.isCustom {
                 Button("Open in Steam") { model.openSteam("steam://nav/games/details/\(game.appID)") }
+            }
+            Button("Choose Cover Image…") { model.chooseCover(for: game) }
+            Divider()
+            if model.canUninstall(game) {
+                Button("Uninstall…", role: .destructive) { model.askToUninstall(game) }
+            } else {
+                Button("Remove from Cider…", role: .destructive) { model.askToUninstall(game) }
             }
         }
         .accessibilityElement(children: .combine)
@@ -827,7 +837,7 @@ struct AddGameMenu: View {
     var body: some View {
         Menu {
             Button {
-                pick(types: ["exe"]) { model.addCustomGame(exe: $0) }
+                pick(types: ["exe"]) { model.addFromFile($0) }
             } label: { Label("Add Game (.exe)…", systemImage: "plus.app") }
             Button {
                 pick(types: ["exe", "msi"]) { model.runInstaller($0) }
@@ -880,10 +890,19 @@ struct InstallerResultsSheet: View {
             HStack(spacing: 12) {
                 IconBadge(symbol: "shippingbox.fill", color: .ciderDeep, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Installation finished").font(.title2.weight(.bold))
-                    Text(results.isEmpty ? "I couldn't find new executables. Choose the game's yourself."
-                                         : "Choose the game's executable to add it to your library.")
-                        .foregroundStyle(.secondary)
+                    Text(results.isEmpty ? "\(model.installerOutcome.name): nothing new found" : "\(model.installerOutcome.name) is installed")
+                        .font(.title2.weight(.bold))
+                    Group {
+                        if !results.isEmpty {
+                            Text("Choose the game's program to add it to your library. The first one is usually the right one.")
+                        } else if model.installerOutcome.exitCode != 0 {
+                            Text("The installer closed with an error (code \(String(model.installerOutcome.exitCode))) and Cider didn't find anything new. Try running it again, or check its requirements.")
+                        } else {
+                            Text("The installer closed but Cider didn't find a new game. If you did install it, choose its .exe yourself.")
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if !results.isEmpty {
@@ -913,13 +932,15 @@ struct InstallerResultsSheet: View {
                 Button("Cancel") { dismiss() }
                     .buttonStyle(.glassy)
                     .keyboardShortcut(.cancelAction)
-                Button("Add") {
-                    if let selection { model.addCustomGame(exe: selection) }
-                    dismiss()
+                if !results.isEmpty {
+                    Button("Add") {
+                        if let selection { model.addCustomGame(exe: selection) }
+                        dismiss()
+                    }
+                    .buttonStyle(.prominent)
+                    .disabled(selection == nil)
+                    .keyboardShortcut(.defaultAction)
                 }
-                .buttonStyle(.prominent)
-                .disabled(selection == nil)
-                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(24)

@@ -3,6 +3,22 @@
 All notable changes to Cider are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] — 2026-12-05
+
+### Added
+- **Uninstall games.** *Uninstall…* in a game's menu (and in the card's right-click menu) deletes its files and frees the space. Steam games: the game folder, its manifest and its caches in Cider's Steam library (Steam closes for a moment so it doesn't put the game back). Games installed with an installer inside Cider: the folder the installer created. A confirmation shows the folder and how much space it frees. Games whose files live outside Cider are only removed from the library.
+- **Your own cover.** *Choose Cover Image…* in a game's menu, the *Change Cover* button that appears over the cover, or dropping an image on it. Covers show in the library, the game page and the sidebar, and *Use the Original Cover* goes back.
+- Installer banner: while an installer runs, a banner shows what it's doing (opening, waiting for you, looking for the game), brings the installer's window to the front, and has *Show Installer* and *Cancel*.
+
+### Changed
+- Adding an .exe that looks like an installer (by name or by the Inno Setup / NSIS / InstallShield / WiX / 7-Zip markers inside) asks whether to install it or add it as a game, instead of adding the installer itself to the library.
+- Installers that sit in Downloads, Desktop, Documents, iCloud Drive or an external disk are copied into Cider's folder before they run (an instant APFS clone on the same disk). Wine reading from those folders made macOS ask for permission and the installer hung silently until someone answered.
+- After adding a game, its page opens. Adding a file that isn't a Windows program, or that Cider can't read, says so.
+- When an installer finishes without installing anything new, Cider says so (with the error code if it failed) instead of a generic message. New executables are listed largest first, so the game is usually the first one.
+
+### Fixed
+- Clicking *Library* in the sidebar while a game's page was open didn't go back to the library.
+
 ## [1.4.2] — 2026-11-25
 
 ### Fixed

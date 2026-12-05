@@ -23,7 +23,9 @@ Under the hood Cider bundles a tuned [Wine](https://www.winehq.org) runtime and 
 - **A real Mac app.** Built in SwiftUI with Liquid Glass on macOS 26 and translucent materials on macOS 14–15. English and Spanish.
 - **Guided first run.** Checks your Mac, installs Rosetta 2 if needed, prepares the game engine and — optionally — downloads and installs the official Steam client from Valve.
 - **Your Steam library, beautifully.** Covers, hero art, logos, descriptions and screenshots, playtime and last played, live "Playing" status.
-- **Games from outside Steam.** Add any PC game `.exe` (button, drag and drop, or *Open With → Cider*) or run an installer and let Cider find the game it installed.
+- **Games from outside Steam.** Add any PC game `.exe` (button, drag and drop, or *Open With → Cider*) or run an installer and let Cider follow it and find the game it installed.
+- **Your own covers.** Pick any image as a game's cover, or drop one on it.
+- **Uninstall from Cider.** Deletes a Steam game's files, or the folder an installer created, and shows how much space it frees.
 - **Plays nicely with macOS.** Every game opens in a normal macOS window — minimize, resize and full screen with the green button — even games that only offer a fixed-size or borderless window.
 - **Render resolution.** Render at 75, 67 or 50 % and let macOS upscale: big FPS gains on 4K/5K displays.
 - **Automatic per-game fixes.** Native DLL overrides where games need them, windowed launch for Unity/Unreal/Source titles, anti-cheat-free launch for games that offer it (e.g. *Halo: The Master Chief Collection*).

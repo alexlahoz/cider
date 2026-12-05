@@ -103,7 +103,7 @@ struct GameDetailView: View {
                 let minY = geo.frame(in: .global).minY
                 ArtworkImage(appID: game.artID, kind: .hero) {
                     ArtworkImage(appID: game.artID, kind: .header) {
-                        GeneratedPoster(name: game.name, seed: game.appID, showTitle: false)
+                        CoverBackdrop(game: game)
                     }
                 }
                 .frame(width: geo.size.width, height: heroHeight + max(0, minY))
@@ -121,11 +121,7 @@ struct GameDetailView: View {
                 .allowsHitTesting(false)
 
             HStack(alignment: .bottom, spacing: 28) {
-                CoverArt(game: game)
-                    .aspectRatio(2 / 3, contentMode: .fill)
-                    .frame(width: 168, height: 252)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.18)))
+                EditableCover(game: game)
                     .matchedGeometryEffect(id: game.appID, in: coverSpace, isSource: true)
                     .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
 
@@ -147,16 +143,23 @@ struct GameDetailView: View {
                             if game.isCustom {
                                 Button("Rename…") { newName = game.name; renaming = true }
                                 Button("Find Artwork on Steam") { model.refreshArtwork(game) }
-                                Divider()
-                                Button("Show in Finder") { model.reveal(game.customExe ?? game.installDir) }
-                                Divider()
-                                Button("Remove from Cider", role: .destructive) { onClose(); model.removeCustomGame(game) }
                             } else {
                                 Button("Open in Steam") { model.openSteam("steam://nav/games/details/\(game.appID)") }
                                 Button("View in Store") { model.openSteam("steam://store/\(game.appID)") }
                                 Button("Game Properties in Steam") { model.openSteam("steam://gameproperties/\(game.appID)") }
-                                Divider()
-                                Button("Show in Finder") { model.reveal(game.installDir) }
+                            }
+                            Divider()
+                            Button("Choose Cover Image…") { model.chooseCover(for: game) }
+                            if model.coverURL(for: game) != nil {
+                                Button("Use the Original Cover") { model.removeCover(for: game) }
+                            }
+                            Divider()
+                            Button("Show in Finder") { model.reveal(game.customExe ?? game.installDir) }
+                            Divider()
+                            if model.canUninstall(game) {
+                                Button("Uninstall…", role: .destructive) { model.askToUninstall(game) }
+                            } else {
+                                Button("Remove from Cider…", role: .destructive) { model.askToUninstall(game) }
                             }
                         } label: {
                             Image(systemName: "ellipsis")
@@ -303,6 +306,43 @@ struct GameDetailView: View {
         case .openGL: return String(localized: "Uses your Mac's graphics technology directly.")
         case .unknown: return String(localized: "Standard setup.")
         }
+    }
+}
+
+/// The big cover on a game's page. Hovering shows a button to pick another image, and an
+/// image dropped on it becomes the cover.
+private struct EditableCover: View {
+    @Environment(AppModel.self) private var model
+    let game: Game
+    @State private var hover = false
+    @State private var dropTargeted = false
+
+    var body: some View {
+        CoverArt(game: game)
+            .aspectRatio(2 / 3, contentMode: .fill)
+            .frame(width: 168, height: 252)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(alignment: .bottom) {
+                if hover || dropTargeted {
+                    Button { model.chooseCover(for: game) } label: {
+                        Label(dropTargeted ? "Drop to Use" : "Change Cover", systemImage: "photo")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.glassyCompact)
+                    .environment(\.colorScheme, .dark)
+                    .padding(.bottom, 12)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(dropTargeted ? Color.cider : .white.opacity(0.18), lineWidth: dropTargeted ? 3 : 1))
+            .onHover { h in withAnimation(.easeOut(duration: 0.18)) { hover = h } }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let url = urls.first else { return false }
+                model.setCover(for: game, from: url)
+                return true
+            } isTargeted: { t in withAnimation(.easeOut(duration: 0.15)) { dropTargeted = t } }
+            .help("Change the cover: click, or drop an image here")
     }
 }
 

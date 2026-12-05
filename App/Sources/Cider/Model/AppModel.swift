@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
     case library, steam, settings, diagnostics
@@ -311,41 +312,99 @@ final class AppModel {
 
     // MARK: games from outside Steam
 
-    /// Files opened with Cider: installers run, executables are added to the library.
+    /// Files opened with Cider (Finder "Open With"): installers run, executables are added.
     func handleOpen(_ urls: [URL]) {
-        for url in urls {
-            let ext = url.pathExtension.lowercased()
-            let name = url.lastPathComponent.lowercased()
-            if ext == "msi" || (ext == "exe" && (name.contains("setup") || name.contains("install"))) {
-                runInstaller(url)
-            } else if ext == "exe" {
-                addCustomGame(exe: url)
-            }
-        }
         selection = .library
         selectedGameID = nil
         NSApp.activate(ignoringOtherApps: true)
+        for url in urls { addFromFile(url) }
     }
 
-    var installerRunning = false
+    /// A Windows installer running inside Cider, shown in the installer banner.
+    struct InstallerJob: Equatable {
+        enum Phase: Equatable {
+            /// Wine is starting the installer (the first time can take a minute).
+            case starting
+            /// The installer's window is open: the user follows its steps.
+            case waiting
+            /// The installer closed: Cider is looking for what it installed.
+            case finishing
+        }
+        let name: String
+        var phase: Phase = .starting
+        /// The process that owns the installer's window ("Show Installer").
+        var windowPID: Int32?
+        /// Still no window after a long while.
+        var slow = false
+    }
+
+    var installer: InstallerJob?
+    var installerRunning: Bool { installer != nil }
     /// Executables an installer just created, offered to the user to add.
     var installerResults: [URL]? = nil
+    /// How the last installer ended, for the results sheet.
+    var installerOutcome = InstallerOutcome(name: "", exitCode: 0)
+    /// A file the user picked that looks like an installer: install it, or add it as a game?
+    var pendingInstallerChoice: URL?
+    /// The uninstall waiting for the user's confirmation.
+    var pendingUninstall: Uninstaller.Plan?
+
+    struct InstallerOutcome: Equatable {
+        var name: String
+        var exitCode: Int32
+    }
+
+    private var installerProcess: Process?
+    private var installerSnapshot: InstallerSnapshot?
+    private var installerCancelled = false
+    /// Cider's copy of the running installer, deleted when it's done.
+    private var installerStaging: URL?
+
+    private func finishInstallerCleanup() {
+        guard let folder = installerStaging else { return }
+        installerStaging = nil
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
+    }
 
     func customGame(for game: Game) -> CustomGame? {
         (state.customGames ?? []).first { $0.numericID == game.appID }
     }
 
-    /// Adds a Windows executable to the library (name guessed, artwork looked up on Steam).
+    /// An .exe or .msi the user picked or dropped: installers are offered to run, games are added.
+    func addFromFile(_ url: URL) {
+        switch url.pathExtension.lowercased() {
+        case "msi":
+            runInstaller(url)
+        case "exe":
+            if Installers.looksLikeInstaller(url) { pendingInstallerChoice = url } else { addCustomGame(exe: url) }
+        default:
+            showToast(String(localized: "Choose the game's .exe file, or an installer (.exe, .msi)."), error: true)
+        }
+    }
+
+    /// Adds a Windows executable to the library (name guessed, artwork looked up on Steam)
+    /// and opens its page.
     func addCustomGame(exe: URL) {
         guard exe.pathExtension.lowercased() == "exe" else {
             showToast(String(localized: "Choose the game's .exe file."), error: true); return
         }
-        if (state.customGames ?? []).contains(where: { $0.exePath == exe.path }) {
-            showToast(String(localized: "That game is already in your library.")); return
+        guard FileManager.default.isReadableFile(atPath: exe.path) else {
+            showToast(String(localized: "Cider can't read \(exe.lastPathComponent)."), error: true); return
+        }
+        guard Installers.isWindowsExecutable(exe) else {
+            showToast(String(localized: "\(exe.lastPathComponent) isn't a Windows program."), error: true); return
+        }
+        selection = .library
+        if let existing = (state.customGames ?? []).first(where: { $0.exePath == exe.path }) {
+            showToast(String(localized: "That game is already in your library."))
+            withAnimation(.spring(duration: 0.55, bounce: 0.15)) { selectedGameID = existing.numericID }
+            return
         }
         let game = CustomGame(name: Self.guessName(for: exe), exePath: exe.path)
         state.customGames = (state.customGames ?? []) + [game]
+        games = (games + [game.asGame]).sorted { $0.sortName < $1.sortName }
         reloadLibrary()
+        withAnimation(.spring(duration: 0.55, bounce: 0.15)) { selectedGameID = game.numericID }
         showToast(String(localized: "\(game.name) added to your library."))
         let id = game.id, name = game.name
         let dir = exe.deletingLastPathComponent()
@@ -387,52 +446,304 @@ final class AppModel {
         refreshArtwork(list[i].asGame)
     }
 
+    /// Removes a game from outside Steam from the library. Its files stay where they are.
     func removeCustomGame(_ game: Game) {
-        state.customGames = (state.customGames ?? []).filter { $0.numericID != game.appID }
-        state.games[String(game.appID)] = nil
-        if selectedGameID == game.appID { selectedGameID = nil }
+        forget(game)
+        showToast(String(localized: "\(game.name) removed from Cider. Its files are still on your Mac."))
+    }
+
+    /// Drops everything Cider keeps about a game (library entry, settings, cover).
+    private func forget(_ game: Game) {
+        let key = String(game.appID)
+        if game.isCustom { state.customGames = (state.customGames ?? []).filter { $0.numericID != game.appID } }
+        state.games[key] = nil
+        state.graphics[key] = nil
+        if let cover = coverURL(for: game) { try? FileManager.default.removeItem(at: cover) }
+        state.covers?[key] = nil
+        if selectedGameID == game.appID {
+            withAnimation(.spring(duration: 0.5, bounce: 0.12)) { selectedGameID = nil }
+        }
+        games.removeAll { $0.appID == game.appID }
         reloadLibrary()
     }
 
-    /// Runs an installer (.exe / .msi) inside Cider's Windows, then offers the new executables.
-    func runInstaller(_ url: URL) {
-        guard !installerRunning else { return }
-        installerRunning = true
-        let before = Self.installedExecutables(in: paths)
-        let ext = url.pathExtension.lowercased()
-        let args = ext == "msi" ? ["msiexec", "/i", WineEnvironment.windowsPath(url)] : [url.path]
-        showToast(String(localized: "Follow the installer's steps. Cider will look for the game when it finishes."))
-        let paths = paths
-        do {
-            try wine.spawn(args, cwd: url.deletingLastPathComponent()) { [weak self] _ in
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
-                    let after = Self.installedExecutables(in: paths)
-                    let new = after.subtracting(before)
-                        .filter { !GraphicsProbe.ignoredExecutables.contains(where: $0.lastPathComponent.lowercased().contains) }
-                        .sorted { $0.path < $1.path }
-                    self?.installerRunning = false
-                    self?.installerResults = new
-                }
-            }
-        } catch {
-            installerRunning = false
-            showToast(error.localizedDescription, error: true)
+    // MARK: uninstalling
+
+    /// Games from outside Steam can only be deleted when an installer put them inside Cider.
+    func installFolder(of game: Game) -> URL? {
+        guard let exe = game.customExe else { return nil }
+        let others = (state.customGames ?? []).filter { $0.numericID != game.appID }.map(\.exeURL)
+        return Uninstaller.installFolder(of: exe, driveC: paths.driveC, otherExecutables: others)
+    }
+
+    /// True when "Uninstall" deletes the game's files (Steam games, and games installed inside Cider).
+    func canUninstall(_ game: Game) -> Bool { !game.isCustom || installFolder(of: game) != nil }
+
+    /// Opens the uninstall confirmation, measuring how much space it frees.
+    func askToUninstall(_ game: Game) {
+        guard activity[game.appID, default: .idle] == .idle else {
+            showToast(String(localized: "Close \(game.name) before uninstalling it."), error: true); return
         }
+        let plan: Uninstaller.Plan
+        if game.isCustom {
+            let folder = installFolder(of: game)
+            plan = Uninstaller.Plan(game: game, targets: folder.map { [$0] } ?? [],
+                                    mainFolder: folder ?? game.customExe?.deletingLastPathComponent(),
+                                    closesSteam: false, size: folder == nil ? 0 : nil)
+        } else {
+            let targets = Uninstaller.steamTargets(for: game)
+            guard !targets.isEmpty else {
+                showToast(String(localized: "Cider couldn't find \(game.name)'s files."), error: true); return
+            }
+            plan = Uninstaller.Plan(game: game, targets: targets, mainFolder: game.installDir,
+                                    closesSteam: steam.isSteamRunning(), size: nil)
+        }
+        pendingUninstall = plan
+        guard plan.size == nil else { return }
+        let targets = plan.targets
+        Task {
+            let size = await Task.detached(priority: .userInitiated) { Uninstaller.size(of: targets) }.value
+            if pendingUninstall?.id == plan.id { pendingUninstall?.size = size }
+        }
+    }
+
+    /// Deletes the game's files (closing Steam first for Steam games) and forgets it.
+    func uninstall(_ plan: Uninstaller.Plan) {
+        pendingUninstall = nil
+        let game = plan.game
+        guard activity[game.appID, default: .idle] == .idle else { return }
+        if plan.keepsFiles { removeCustomGame(game); return }
+        Task {
+            if !game.isCustom && steam.isSteamRunning() {
+                // Steam rewrites its manifests while it runs: close it so the game stays uninstalled.
+                busyMessage = "Closing Steam…"
+                try? await steam.shutdown()
+                steamRunning = false
+            }
+            busyMessage = "Uninstalling \(game.name)…"
+            wine.appendLog("Uninstalling \(game.name): \(plan.targets.map(\.path).joined(separator: ", "))")
+            let targets = plan.targets
+            let failed = await Task.detached(priority: .userInitiated) { Uninstaller.delete(targets) }.value
+            forget(game)
+            busyMessage = nil
+            if failed.isEmpty {
+                let freed = plan.size.map { Fmt.size($0) }
+                showToast(freed.map { String(localized: "\(game.name) uninstalled. \($0) freed.") }
+                          ?? String(localized: "\(game.name) uninstalled."))
+            } else {
+                showToast(String(localized: "Some of \(game.name)'s files couldn't be deleted."), error: true)
+                if let first = failed.first { reveal(first) }
+            }
+        }
+    }
+
+    // MARK: covers
+
+    /// The cover image the user picked for this game, if any.
+    func coverURL(for game: Game) -> URL? {
+        guard let name = state.covers?[String(game.appID)] else { return nil }
+        return paths.covers.appendingPathComponent(name)
+    }
+
+    func chooseCover(for game: Game) {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Choose a cover for \(game.name)")
+        panel.message = String(localized: "A vertical image works best (for example 600 × 900).")
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        if panel.runModal() == .OK, let url = panel.url { setCover(for: game, from: url) }
+    }
+
+    /// Copies an image into Cider's covers folder and uses it as the game's cover.
+    func setCover(for game: Game, from url: URL) {
+        guard let image = NSImage(contentsOf: url), image.isValid, image.size.width > 0 else {
+            showToast(String(localized: "That file isn't an image Cider can open."), error: true); return
+        }
+        let key = String(game.appID)
+        let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension.lowercased()
+        let name = "\(key)-\(Int(Date().timeIntervalSince1970)).\(ext)"
+        let dest = paths.covers.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: paths.covers, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: url, to: dest)
+        } catch {
+            showToast(String(localized: "The cover couldn't be saved: \(error.localizedDescription)"), error: true); return
+        }
+        if let old = coverURL(for: game) { try? FileManager.default.removeItem(at: old) }
+        var covers = state.covers ?? [:]
+        covers[key] = name
+        state.covers = covers
+        showToast(String(localized: "Cover updated."))
+    }
+
+    func removeCover(for game: Game) {
+        if let old = coverURL(for: game) { try? FileManager.default.removeItem(at: old) }
+        state.covers?[String(game.appID)] = nil
+    }
+
+    // MARK: installers
+
+    /// Runs an installer (.exe / .msi) inside Cider's Windows. A banner follows it until it
+    /// closes; then Cider offers the executables it created.
+    func runInstaller(_ url: URL) {
+        guard installer == nil else {
+            showToast(String(localized: "Another installer is running. Finish it first."), error: true); return
+        }
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            showToast(String(localized: "Cider can't read \(url.lastPathComponent)."), error: true); return
+        }
+        let ext = url.pathExtension.lowercased()
+        if ext == "exe" && !Installers.isWindowsExecutable(url) {
+            showToast(String(localized: "\(url.lastPathComponent) isn't a Windows program."), error: true); return
+        }
+        let name = Installers.displayName(for: url)
+        installer = InstallerJob(name: name)
+        installerCancelled = false
+        selection = .library
+        selectedGameID = nil
+        let paths = paths
+        let stagingRoot = paths.downloads.appendingPathComponent("installers", isDirectory: true)
+        Task {
+            let prepared = await Task.detached(priority: .userInitiated) { () -> (InstallerSnapshot, Result<InstallerStaging.Staged, Error>) in
+                (InstallerSnapshot.take(paths: paths), Result { try InstallerStaging.stage(url, into: stagingRoot) })
+            }.value
+            let snapshot = prepared.0
+            installerSnapshot = snapshot
+            let staged: InstallerStaging.Staged
+            switch prepared.1 {
+            case .success(let s): staged = s
+            case .failure(let error):
+                installer = nil
+                showToast(String(localized: "The installer couldn't start: \(error.localizedDescription)"), error: true)
+                return
+            }
+            installerStaging = staged.folder
+            guard installer != nil, !installerCancelled else { finishInstallerCleanup(); installer = nil; return }
+            let args = ext == "msi" ? ["msiexec", "/i", WineEnvironment.windowsPath(staged.installer)] : [staged.installer.path]
+            do {
+                installerProcess = try wine.spawn(args, cwd: staged.installer.deletingLastPathComponent()) { status in
+                    Task { @MainActor in await self.installerExited(status: status) }
+                }
+            } catch {
+                finishInstallerCleanup()
+                installer = nil
+                showToast(String(localized: "The installer couldn't start: \(error.localizedDescription)"), error: true)
+                return
+            }
+            watchInstallerWindows(known: snapshot.windows)
+        }
+    }
+
+    /// Follows the installer's windows: brings the first one to the front and remembers
+    /// which process owns it (the banner's "Show Installer").
+    private func watchInstallerWindows(known: Set<Int>) {
+        Task {
+            var waited = 0
+            var broughtToFront = false
+            while installer != nil, installer?.phase != .finishing {
+                let windows = await Task.detached(priority: .utility) { Installers.wineWindows() }.value
+                if let w = windows.last(where: { !known.contains($0.id) }) {
+                    installer?.windowPID = w.pid
+                    installer?.slow = false
+                    if installer?.phase == .starting { installer?.phase = .waiting }
+                    if !broughtToFront {
+                        broughtToFront = true
+                        Installers.bringToFront(pid: w.pid)
+                    }
+                } else if installer?.windowPID == nil && waited >= 75 {
+                    installer?.slow = true
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                waited += 1
+            }
+        }
+    }
+
+    func showInstaller() {
+        guard let pid = installer?.windowPID else { return }
+        Installers.bringToFront(pid: pid)
+    }
+
+    /// Stops the installer and anything it started.
+    func cancelInstaller() {
+        guard installer != nil else { return }
+        installerCancelled = true
+        installerProcess?.terminate()
+        if let snapshot = installerSnapshot {
+            Task.detached(priority: .userInitiated) {
+                for p in snapshot.newProcesses() { kill(p.pid, SIGTERM) }
+            }
+        }
+        if installerProcess == nil && installer?.phase == .starting {
+            // Still copying: the start-up task sees the flag and stops.
+            installer = nil
+            showToast(String(localized: "Installation cancelled."))
+        }
+    }
+
+    private func installerExited(status: Int32) async {
+        installerProcess = nil
+        guard let job = installer, let snapshot = installerSnapshot else { return }
+        if installerCancelled {
+            installer = nil
+            finishInstallerCleanup()
+            showToast(String(localized: "Installation cancelled."))
+            return
+        }
+        installer?.phase = .finishing
+        wine.appendLog("Installer \(job.name) exited with code \(status)")
+        let paths = paths
+        let deadline = Date().addingTimeInterval(3 * 3600)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        var found: [URL] = []
+        while true {
+            let (new, helpers) = await Task.detached(priority: .utility) {
+                (snapshot.newExecutables(paths: paths), snapshot.newProcesses())
+            }.value
+            found = new
+            // Some installers hand over to another setup program and close: wait for it.
+            if !new.isEmpty || helpers.isEmpty || installerCancelled || Date() > deadline { break }
+            installer?.phase = .waiting
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
+        installer = nil
+        installerSnapshot = nil
+        finishInstallerCleanup()
+        if installerCancelled {
+            showToast(String(localized: "Installation cancelled."))
+            return
+        }
+        installerOutcome = InstallerOutcome(name: job.name, exitCode: status)
+        installerResults = found
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     nonisolated static func installedExecutables(in paths: CiderPaths) -> Set<URL> {
         let c = paths.driveC
         let user = NSUserName()
         let roots = ["Program Files", "Program Files (x86)", "Games", "GOG Games",
-                     "users/\(user)/AppData/Local/Programs", "users/\(user)/AppData/Roaming"]
+                     "users/\(user)/AppData/Local", "users/\(user)/AppData/Roaming", "users/\(user)/Desktop",
+                     "users/Public/Desktop"]
+        let skipped: Set<String> = ["steam", "temp", "microsoft", "cef", "common files", "internet explorer",
+                                    "windows media player", "windows nt", "easyanticheat_eos", "packages"]
         var out = Set<URL>()
         for r in roots {
             let dir = c.appendingPathComponent(r, isDirectory: true)
             guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
             for case let f as URL in e {
+                if e.level > 6 { e.skipDescendants(); continue }
+                if e.level == 1 && skipped.contains(f.lastPathComponent.lowercased()) { e.skipDescendants(); continue }
+                if f.pathExtension.lowercased() == "exe" { out.insert(f.standardizedFileURL) }
+            }
+        }
+        // Folders some installers create straight in C:\ (C:\MyGame).
+        let standard: Set<String> = ["windows", "users", "programdata", "program files", "program files (x86)", "games", "gog games"]
+        for top in (try? FileManager.default.contentsOfDirectory(at: c, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        where !standard.contains(top.lastPathComponent.lowercased()) {
+            guard let e = FileManager.default.enumerator(at: top, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
+            for case let f as URL in e {
                 if e.level > 5 { e.skipDescendants(); continue }
-                if f.lastPathComponent.hasPrefix("Steam") && e.level == 1 { e.skipDescendants(); continue }
                 if f.pathExtension.lowercased() == "exe" { out.insert(f.standardizedFileURL) }
             }
         }

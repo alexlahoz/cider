@@ -31,15 +31,92 @@ struct ArtworkImage<Placeholder: View>: View {
     }
 }
 
-/// Vertical cover with a designed fallback (header image, then a generated poster).
+/// Vertical cover: the image the user picked, else Steam's, with a designed fallback
+/// (header image, then a generated poster).
 struct CoverArt: View {
+    @Environment(AppModel.self) private var model
+    let game: Game
+    /// Small sizes (sidebar): the fallback poster has no title.
+    var compact = false
+
+    var body: some View {
+        if let url = model.coverURL(for: game) {
+            LocalImage(url: url) { steamCover }
+        } else {
+            steamCover
+        }
+    }
+
+    private var steamCover: some View {
+        ArtworkImage(appID: game.artID, kind: .cover) {
+            if compact {
+                GeneratedPoster(name: game.name, seed: game.appID, showTitle: false)
+            } else {
+                HeaderPoster(game: game)
+            }
+        }
+    }
+}
+
+/// Wide backdrop for games without Steam art: the user's cover, blurred, or a generated poster.
+struct CoverBackdrop: View {
+    @Environment(AppModel.self) private var model
     let game: Game
 
     var body: some View {
-        ArtworkImage(appID: game.artID, kind: .cover) {
-            HeaderPoster(game: game)
+        if let url = model.coverURL(for: game) {
+            GeometryReader { geo in
+                LocalImage(url: url) { GeneratedPoster(name: game.name, seed: game.appID, showTitle: false) }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .blur(radius: 40)
+                    .saturation(1.3)
+                    .overlay(.black.opacity(0.2))
+                    .clipped()
+            }
+        } else {
+            GeneratedPoster(name: game.name, seed: game.appID, showTitle: false)
         }
     }
+}
+
+/// An image file on disk (user covers), loaded off the main thread and kept in memory.
+struct LocalImage<Placeholder: View>: View {
+    let url: URL
+    var contentMode: ContentMode = .fill
+    @ViewBuilder var placeholder: () -> Placeholder
+
+    @State private var image: NSImage?
+    @State private var failed = false
+
+    private static var cache: NSCache<NSURL, NSImage> {
+        LocalImageCache.shared
+    }
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: contentMode)
+            } else if failed {
+                placeholder()
+            } else {
+                LoadingShimmer()
+            }
+        }
+        .task(id: url) {
+            if let cached = Self.cache.object(forKey: url as NSURL) { image = cached; return }
+            let url = url
+            let loaded = await Task.detached(priority: .userInitiated) { NSImage(contentsOf: url) }.value
+            if let loaded { Self.cache.setObject(loaded, forKey: url as NSURL) }
+            withAnimation(.easeOut(duration: 0.25)) { image = loaded; failed = loaded == nil }
+        }
+    }
+}
+
+enum LocalImageCache {
+    nonisolated(unsafe) static let shared = NSCache<NSURL, NSImage>()
 }
 
 /// For games without a vertical cover: the landscape header over a blurred copy of itself.

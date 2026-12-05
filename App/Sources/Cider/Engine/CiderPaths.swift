@@ -35,6 +35,8 @@ struct CiderPaths: Sendable {
     var logs: URL { data.appendingPathComponent("logs", isDirectory: true) }
     var downloads: URL { data.appendingPathComponent("downloads", isDirectory: true) }
     var artworkCache: URL { data.appendingPathComponent("cache/artwork", isDirectory: true) }
+    /// Cover images the user picked for their games.
+    var covers: URL { data.appendingPathComponent("covers", isDirectory: true) }
     var stateFile: URL { data.appendingPathComponent("state.json") }
     var wineLog: URL { logs.appendingPathComponent("wine.log") }
 

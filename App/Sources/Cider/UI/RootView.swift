@@ -16,11 +16,18 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let toast = model.toast {
-                ToastView(toast: toast)
-                    .padding(.bottom, 28)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            VStack(spacing: 12) {
+                if let toast = model.toast {
+                    ToastView(toast: toast)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let job = model.installer, !model.showOnboarding {
+                    InstallerBanner(job: job)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .padding(.bottom, 28)
+            .animation(.spring(duration: 0.45), value: model.installer)
         }
         .overlay {
             if let busy = model.busyMessage {
@@ -30,6 +37,21 @@ struct RootView: View {
         }
         .animation(.spring(duration: 0.4), value: model.busyMessage != nil)
         .sheet(isPresented: $model.showAbout) { AboutView() }
+        .sheet(item: $model.pendingUninstall) { plan in UninstallSheet(plan: plan) }
+        .alert("Is this an installer?", isPresented: Binding(get: { model.pendingInstallerChoice != nil },
+                                                              set: { if !$0 { model.pendingInstallerChoice = nil } })) {
+            Button("Install") {
+                if let url = model.pendingInstallerChoice { model.runInstaller(url) }
+                model.pendingInstallerChoice = nil
+            }
+            Button("Add as a Game") {
+                if let url = model.pendingInstallerChoice { model.addCustomGame(exe: url) }
+                model.pendingInstallerChoice = nil
+            }
+            Button("Cancel", role: .cancel) { model.pendingInstallerChoice = nil }
+        } message: {
+            Text("\(model.pendingInstallerChoice?.lastPathComponent ?? "") looks like an installer. Cider can run it to install the game, and then add the game to your library.")
+        }
         .sheet(isPresented: Binding(get: { model.updater.showSheet }, set: { model.updater.showSheet = $0 })) {
             UpdateSheet()
         }
@@ -79,7 +101,7 @@ struct Sidebar: View {
                             withAnimation(.spring(duration: 0.55, bounce: 0.15)) { model.selectedGameID = game.appID }
                         } label: {
                             HStack(spacing: 10) {
-                                ArtworkImage(appID: game.artID, kind: .cover) { GeneratedPoster(name: game.name, seed: game.appID, showTitle: false) }
+                                CoverArt(game: game, compact: true)
                                     .frame(width: 22, height: 33)
                                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                 Text(game.name).lineLimit(1)
@@ -129,6 +151,16 @@ struct Sidebar: View {
 
     private func row(_ item: SidebarItem) -> some View {
         Label(item.title, systemImage: item.symbol)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            // The list doesn't report a click on the row that's already selected, so "Library"
+            // wouldn't leave a game's page: handle that click here.
+            .onTapGesture {
+                model.selection = item
+                if model.selectedGameID != nil {
+                    withAnimation(.spring(duration: 0.5, bounce: 0.12)) { model.selectedGameID = nil }
+                }
+            }
             .tag(item)
     }
 }
@@ -205,5 +237,126 @@ struct BusyOverlay: View {
             .padding(30)
             .glassSurface(cornerRadius: 24)
         }
+    }
+}
+
+/// Follows an installer running inside Cider until it closes.
+struct InstallerBanner: View {
+    @Environment(AppModel.self) private var model
+    let job: AppModel.InstallerJob
+    @State private var confirmCancel = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Installing \(job.name)").font(.callout.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if job.windowPID != nil && job.phase == .waiting {
+                Button("Show Installer") { model.showInstaller() }
+                    .buttonStyle(.glassyCompact)
+            }
+            if job.phase != .finishing {
+                Button("Cancel") { confirmCancel = true }
+                    .buttonStyle(.glassyCompact)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 620)
+        .glassSurface(cornerRadius: 18)
+        .confirmationDialog(Text("Cancel the installation of \(job.name)?"), isPresented: $confirmCancel) {
+            Button("Cancel Installation", role: .destructive) { model.cancelInstaller() }
+            Button("Keep Installing", role: .cancel) {}
+        } message: {
+            Text("Cider closes the installer. Whatever it already copied may stay on disk.")
+        }
+    }
+
+    private var detail: LocalizedStringKey {
+        switch job.phase {
+        case .starting:
+            return job.slow ? "Still opening… If macOS asks for permission, click Allow. The window may also be behind other windows or on another screen."
+                            : "Opening the installer. The first time it can take up to a minute."
+        case .waiting:
+            return job.windowPID == nil ? "The installer is still working. Cider will look for the game when it finishes."
+                                        : "Follow the steps in the installer's window. Cider will add the game when it finishes."
+        case .finishing:
+            return "Looking for the game it installed…"
+        }
+    }
+}
+
+/// Confirms an uninstall, saying exactly what gets deleted.
+struct UninstallSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let plan: Uninstaller.Plan
+
+    var body: some View {
+        let live = model.pendingUninstall?.id == plan.id ? model.pendingUninstall! : plan
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 16) {
+                CoverArt(game: plan.game, compact: true)
+                    .frame(width: 64, height: 96)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.15)))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(live.keepsFiles ? "Remove \(plan.game.name) from Cider?" : "Uninstall \(plan.game.name)?")
+                        .font(.title2.weight(.bold))
+                    Text(summary(live)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let folder = live.mainFolder {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder").foregroundStyle(.secondary)
+                    Text(displayPath(folder)).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if let size = live.size, size > 0 {
+                        Text(Fmt.size(size)).font(.caption.weight(.semibold))
+                    } else if live.size == nil {
+                        ProgressView().controlSize(.mini)
+                    }
+                }
+                .padding(10)
+                .glassSurface(cornerRadius: 12)
+            }
+            if live.closesSteam {
+                Label("Steam will close for a moment so it doesn't put the game back.", systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.pendingUninstall = nil; dismiss() }
+                    .buttonStyle(.glassy)
+                    .keyboardShortcut(.cancelAction)
+                Button(live.keepsFiles ? "Remove" : "Uninstall") { model.uninstall(live) }
+                    .buttonStyle(ProminentButtonStyle(destructive: true))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+    }
+
+    private func summary(_ plan: Uninstaller.Plan) -> String {
+        if plan.keepsFiles {
+            return String(localized: "Its files are outside Cider, so they stay where they are. You can add it again any time.")
+        }
+        if plan.game.isCustom {
+            return String(localized: "Deletes the folder its installer created inside Cider, with everything in it. Saved games kept in that folder are deleted too.")
+        }
+        return String(localized: "Deletes the game's files from Cider's Steam library. You can install it again from Steam; your cloud saves stay in your account.")
+    }
+
+    private func displayPath(_ url: URL) -> String {
+        let c = model.paths.driveC.resolvingSymlinksInPath().path
+        let p = url.resolvingSymlinksInPath().path
+        if p.hasPrefix(c) { return "C:" + p.dropFirst(c.count).replacingOccurrences(of: "/", with: "\\") }
+        return p.replacingOccurrences(of: NSHomeDirectory(), with: "~")
     }
 }
