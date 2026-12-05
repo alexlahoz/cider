@@ -29,8 +29,28 @@ cp -R "$ROOT/App/Resources/es.lproj" "$ROOT/App/Resources/en.lproj" "$APP/Conten
 cp -cR "$ROOT/build/runtime" "$APP/Contents/Resources/runtime"
 # Notices and the source of our own Windows helper
 cp "$ROOT"/licenses/*.md "$APP/Contents/Resources/runtime/licenses/"
-cp "$ROOT/runtime-src/steamwebhelper/webhelper_wrapper.c" "$APP/Contents/Resources/runtime/licenses/"
+cp "$ROOT/runtime-src/steamwebhelper/webhelper_wrapper.c" "$ROOT/runtime-src/padtest/padtest.c" "$APP/Contents/Resources/runtime/licenses/"
 cp "$ROOT"/patches/dxmt/*.patch "$ROOT"/patches/wine/*.patch "$APP/Contents/Resources/runtime/licenses/"
+
+# Epic Games and GOG tools (the ones Heroic uses), GPL-3.0, unmodified upstream releases.
+TOOLS="$ROOT/third_party/tools"; mkdir -p "$TOOLS" "$APP/Contents/Resources/tools"
+fetch_tool() { # name url sha
+  if [ ! -f "$TOOLS/$1" ] || [ "$(shasum -a 256 "$TOOLS/$1" | cut -d' ' -f1)" != "$3" ]; then
+    log "Downloading $1"; curl -fL --retry 3 -o "$TOOLS/$1" "$2"
+  fi
+  [ "$(shasum -a 256 "$TOOLS/$1" | cut -d' ' -f1)" = "$3" ] || { echo "checksum mismatch: $1" >&2; exit 1; }
+  cp "$TOOLS/$1" "$APP/Contents/Resources/tools/$1"; chmod +x "$APP/Contents/Resources/tools/$1"
+}
+fetch_tool legendary https://github.com/derrod/legendary/releases/download/0.21.1/legendary_macOS_arm64 \
+  d87978321dba9cb731fab40c72f0a30bed55baca8b5341ab21024c5733cd837e
+fetch_tool gogdl https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.1/gogdl_macos_arm64 \
+  5ddf2ae5382c8366ff97a48f7472bc3f60fe9cfb05cc9884282ca0e9bcfdd32f
+cp "$ROOT/licenses/GPL-3.0.txt" "$APP/Contents/Resources/tools/LICENSE-GPL-3.0.txt"
+cat > "$APP/Contents/Resources/tools/README.md" <<MD
+legendary 0.21.1 (https://github.com/derrod/legendary) and gogdl 1.4.1
+(https://github.com/Heroic-Games-Launcher/heroic-gogdl): unmodified upstream macOS arm64 releases,
+GPL-3.0 (LICENSE-GPL-3.0.txt). Source code is available at those addresses.
+MD
 
 log "Signing (ad hoc)"
 codesign --force --deep --sign - "$APP/Contents/Resources/runtime/wine/lib/GStreamer.framework" 2>/dev/null || true

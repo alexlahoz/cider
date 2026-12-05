@@ -1,6 +1,38 @@
 import SwiftUI
 
 struct SettingsView: View {
+    private func padSubtitle(_ pad: Controllers.Pad) -> LocalizedStringKey {
+        let kind: String
+        switch pad.kind {
+        case .xbox: kind = String(localized: "Games see it as an Xbox controller")
+        case .playstation: kind = String(localized: "PlayStation controller: most games show Xbox buttons")
+        case .nintendo: kind = String(localized: "Nintendo controller: support depends on the game")
+        case .other: kind = String(localized: "Connected")
+        }
+        guard let level = pad.battery else { return LocalizedStringKey(stringLiteral: kind) }
+        let battery = pad.charging ? String(localized: "charging") : String(localized: "battery \(Int(level * 100)) %")
+        return LocalizedStringKey(stringLiteral: "\(kind) · \(battery)")
+    }
+
+    private var windowsTestSubtitle: LocalizedStringKey {
+        guard let view = Controllers.shared.windowsView else {
+            return "Checks which controllers Windows games see inside Cider"
+        }
+        if view.seesController {
+            let names = (view.xinput.map { String(localized: "Xbox controller \($0 + 1)") } + view.dinput)
+            return LocalizedStringKey(stringLiteral: String(localized: "Windows games see: \(names.joined(separator: ", "))"))
+        }
+        return Controllers.shared.pads.isEmpty
+            ? "Windows games don't see any controller. Connect one and test again"
+            : "Windows games don't see the controller yet. Disconnect it and connect it again, then test"
+    }
+
+    private var dx12Subtitle: LocalizedStringKey {
+        if model.dx12Installed { return "Installed. DirectX 12 games use Apple's D3DMetal automatically" }
+        if !DX12Engine.isSupported { return "Needs macOS 26 or later" }
+        return "Apple's D3DMetal for DirectX 12 games. Downloaded once; Cider also offers it when a game needs it"
+    }
+
     @Environment(AppModel.self) private var model
     @State private var confirmReset = false
     @State private var dataSize: String = "…"
@@ -33,6 +65,51 @@ struct SettingsView: View {
                     SettingsRow(symbol: "speedometer", color: .orange, title: "Show FPS",
                                 subtitle: "Shows Metal's performance HUD in games") {
                         Toggle("", isOn: $model.state.settings.fpsHUD).toggleStyle(.switch).labelsHidden()
+                    }
+                }
+
+                SettingsGroup(title: "Graphics") {
+                    SettingsRow(symbol: "cube.transparent", color: .purple, title: "DirectX 12",
+                                subtitle: dx12Subtitle) {
+                        if let install = model.dx12Install {
+                            HStack(spacing: 8) {
+                                ProgressView(value: install.phase == .unpacking ? nil : install.progress)
+                                    .frame(width: 120)
+                                Text(install.phase == .unpacking ? "Installing…" : "\(Int(install.progress * 100)) %")
+                                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        } else if model.dx12Installed {
+                            Button("Remove") { model.removeDX12() }.buttonStyle(.glassyCompact)
+                        } else if DX12Engine.isSupported {
+                            Button("Download (\(Fmt.size(DX12Engine.downloadSize)))") { model.installDX12() }
+                                .buttonStyle(.glassyCompact)
+                        }
+                    }
+                }
+
+                SettingsGroup(title: "Controllers") {
+                    let pads = Controllers.shared.pads
+                    if pads.isEmpty {
+                        SettingsRow(symbol: "gamecontroller", color: .gray, title: "No controller connected",
+                                    subtitle: "Connect an Xbox, PlayStation or other controller by USB or Bluetooth (System Settings → Bluetooth)") {
+                            EmptyView()
+                        }
+                    } else {
+                        ForEach(pads) { pad in
+                            SettingsRow(symbol: pad.symbol, color: .green, title: LocalizedStringKey(stringLiteral: pad.name),
+                                        subtitle: padSubtitle(pad)) {
+                                EmptyView()
+                            }
+                        }
+                    }
+                    SettingsRow(symbol: "checklist", color: .blue, title: "Test in Windows",
+                                subtitle: windowsTestSubtitle) {
+                        if Controllers.shared.testing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button("Test") { Controllers.shared.testInWindows(wine: model.wine) }
+                                .buttonStyle(.glassyCompact)
+                        }
                     }
                 }
 

@@ -25,6 +25,10 @@ struct RootView: View {
                     InstallerBanner(job: job)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if let install = model.dx12Install, !model.showOnboarding {
+                    DX12InstallBanner(install: install)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if let found = model.foundGame, !model.showOnboarding {
                     FoundGameBanner(found: found)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -33,6 +37,7 @@ struct RootView: View {
             .padding(.bottom, 28)
             .animation(.spring(duration: 0.45), value: model.installer)
             .animation(.spring(duration: 0.45), value: model.foundGame)
+            .animation(.spring(duration: 0.45), value: model.dx12Install == nil)
         }
         .overlay {
             if let busy = model.busyMessage {
@@ -43,6 +48,8 @@ struct RootView: View {
         .animation(.spring(duration: 0.4), value: model.busyMessage != nil)
         .sheet(isPresented: $model.showAbout) { AboutView() }
         .sheet(item: $model.pendingUninstall) { plan in UninstallSheet(plan: plan) }
+        .sheet(item: $model.dx12Prompt) { game in DX12PromptSheet(game: game) }
+        .sheet(item: $model.storeLogin) { kind in StoreLoginSheet(kind: kind) }
         .alert("Is this an installer?", isPresented: Binding(get: { model.pendingInstallerChoice != nil },
                                                               set: { if !$0 { model.pendingInstallerChoice = nil } })) {
             Button("Install") {
@@ -78,6 +85,8 @@ struct MainView: View {
                 switch model.selection {
                 case .library: LibraryView()
                 case .steam: SteamView()
+                case .epic: StoreView(kind: .epic)
+                case .gog: StoreView(kind: .gog)
                 case .settings: SettingsView()
                 case .diagnostics: DiagnosticsView()
                 }
@@ -94,7 +103,7 @@ struct Sidebar: View {
         @Bindable var model = model
         List(selection: Binding(get: { model.selection }, set: { if let v = $0 { model.selection = v; model.selectedGameID = nil } })) {
             Section {
-                ForEach([SidebarItem.library, .steam]) { item in
+                ForEach([SidebarItem.library, .steam, .epic, .gog]) { item in
                     row(item)
                 }
             }
@@ -385,6 +394,75 @@ struct FoundGameBanner: View {
                 .buttonStyle(.glassyCompact)
             Button("Add") { model.addFoundGame() }
                 .buttonStyle(.prominent)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 620)
+        .glassSurface(cornerRadius: 18)
+    }
+}
+
+/// A DirectX 12 game was started without the DirectX 12 engine: offer to download it.
+struct DX12PromptSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let game: Game
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 16) {
+                IconBadge(symbol: "cube.transparent", color: .purple, size: 44)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(game.name) uses DirectX 12").font(.title2.weight(.bold))
+                    Text("Cider runs DirectX 12 games with Apple's D3DMetal, in a second engine that shares your Steam, games and saves. It's downloaded once.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                Text("Download: \(Fmt.size(DX12Engine.downloadSize)) · On disk: \(Fmt.size(DX12Engine.installedSize))")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Play Without It") {
+                    model.updateSettings(for: game) { $0.engine = .standard }
+                    dismiss()
+                    model.play(game)
+                }
+                .buttonStyle(.glassy)
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.glassy)
+                    .keyboardShortcut(.cancelAction)
+                Button("Download and Play") { model.installDX12(thenPlay: game) }
+                    .buttonStyle(.prominent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 540)
+    }
+}
+
+/// Follows the DirectX 12 engine download.
+struct DX12InstallBanner: View {
+    let install: AppModel.DX12Install
+
+    var body: some View {
+        HStack(spacing: 14) {
+            IconBadge(symbol: "cube.transparent", color: .purple, size: 32)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Installing DirectX 12").font(.callout.weight(.semibold))
+                if install.phase == .unpacking {
+                    ProgressView().progressViewStyle(.linear).tint(.cider)
+                    Text("Unpacking…").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ProgressView(value: install.progress).tint(.cider)
+                    Text("\(Fmt.size(Int64(install.progress * Double(DX12Engine.downloadSize)))) of \(Fmt.size(DX12Engine.downloadSize))")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)

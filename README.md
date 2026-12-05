@@ -24,6 +24,9 @@ Under the hood Cider bundles a tuned [Wine](https://www.winehq.org) runtime and 
 - **Guided first run.** Checks your Mac, installs Rosetta 2 if needed, prepares the game engine and — optionally — downloads and installs the official Steam client from Valve.
 - **Your Steam library, beautifully.** Covers, hero art, logos, descriptions and screenshots, playtime and last played, live "Playing" status.
 - **Games from outside Steam.** Add any PC game `.exe` (button, drag and drop, or *Open With → Cider*) or run an installer and let Cider follow it and find the game it installed.
+- **DirectX 12 games** run with Apple's D3DMetal in an optional engine Cider downloads the first time one needs it.
+- **Epic Games and GOG libraries.** Sign in, install and play your Epic (including the free ones) and GOG games.
+- **Controllers.** See which controllers are connected and which ones Windows games see.
 - **Your own covers.** Pick any image as a game's cover, or drop one on it.
 - **Uninstall from Cider.** Deletes a Steam game's files, or the folder an installer created, and shows how much space it frees.
 - **Plays nicely with macOS.** Every game opens in a normal macOS window — minimize, resize and full screen with the green button — even games that only offer a fixed-size or borderless window.
@@ -55,9 +58,10 @@ From then on, Cider updates itself: when a new version is out you'll see it in t
 
 | Works | Doesn't work (yet) |
 |---|---|
-| Direct3D 10 / 11 (64-bit) → Metal via DXMT | Direct3D 12 |
-| Direct3D 8 / 9 → OpenGL via wined3d | Kernel-level anti-cheat (EasyAntiCheat / BattlEye in kernel mode, Vanguard…) |
-| Vulkan → Metal via MoltenVK | Intel Macs |
+| Direct3D 10 / 11 (64-bit) → Metal via DXMT | Kernel-level anti-cheat (EasyAntiCheat / BattlEye in kernel mode, Vanguard…) |
+| Direct3D 12 → Metal via Apple's D3DMetal (optional engine, macOS 26+) | Intel Macs |
+| Direct3D 8 / 9 → OpenGL via wined3d | |
+| Vulkan → Metal via MoltenVK | |
 
 Tested end to end with **Halo Wars: Definitive Edition** and **Halo: The Master Chief Collection** (anti-cheat disabled mode).
 

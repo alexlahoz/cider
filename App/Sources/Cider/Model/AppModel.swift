@@ -5,13 +5,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
-    case library, steam, settings, diagnostics
+    case library, steam, epic, gog, settings, diagnostics
     var id: String { rawValue }
 
     var title: LocalizedStringKey {
         switch self {
         case .library: return "Library"
         case .steam: return "Steam"
+        case .epic: return "Epic Games"
+        case .gog: return "GOG"
         case .settings: return "Settings"
         case .diagnostics: return "Diagnostics"
         }
@@ -21,6 +23,8 @@ enum SidebarItem: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .library: return "square.grid.2x2.fill"
         case .steam: return "bag.fill"
+        case .epic: return "e.square.fill"
+        case .gog: return "g.square.fill"
         case .settings: return "gearshape.fill"
         case .diagnostics: return "stethoscope"
         }
@@ -100,6 +104,7 @@ final class AppModel {
         }
         startMonitor()
         Self.current = self
+        refreshDX12()
         if !demoMode { updater.checkOnLaunch() }
         if !demoMode, paths.prefixExists {
             let wine = wine
@@ -124,11 +129,83 @@ final class AppModel {
     func session(for game: Game?) -> SteamSession {
         let s = game.map { settings(for: $0) } ?? GameSettings()
         let display = game.map { effectiveDisplay(for: $0) } ?? state.settings.defaultDisplay.normalized
+        let engine = game.map { effectiveEngine(for: $0) } ?? .standard
         return SteamSession(desktop: display.desktopSize,
                             fpsHUD: s.fpsHUD ?? state.settings.fpsHUD,
                             msync: s.msync ?? state.settings.msync,
                             resizable: state.settings.resizableWindows ?? true,
-                            renderScale: (s.renderScale ?? 1) > 1 ? s.renderScale : nil)
+                            renderScale: (s.renderScale ?? 1) > 1 ? s.renderScale : nil,
+                            engine: engine == .standard ? nil : engine)
+    }
+
+    // MARK: DirectX 12
+
+    /// A download of the DirectX 12 engine in progress.
+    struct DX12Install: Equatable {
+        var progress: Double = 0
+        var phase: Phase = .downloading
+        enum Phase: Equatable { case downloading, unpacking }
+    }
+
+    var dx12Installed: Bool { dx12EngineVersion != nil }
+    /// Re-read after installs/removals so SwiftUI refreshes.
+    var dx12EngineVersion: String?
+    var dx12Install: DX12Install?
+    /// A DirectX 12 game the user tried to play without the engine: offer to download it.
+    var dx12Prompt: Game?
+
+    func refreshDX12() { dx12EngineVersion = DX12Engine.isInstalled(paths) ? DX12Engine.version : nil }
+
+    /// The Wine a game runs on: what the user chose, or the DirectX 12 engine for DirectX 12 games.
+    func effectiveEngine(for game: Game) -> WineEngine {
+        let chosen = settings(for: game).engine ?? (graphics(for: game)?.api == .dx12 ? .dx12 : .standard)
+        return chosen == .dx12 && dx12Installed ? .dx12 : .standard
+    }
+
+    func installDX12(thenPlay game: Game? = nil) {
+        guard dx12Install == nil else { return }
+        guard DX12Engine.isSupported else {
+            showToast(String(localized: "DirectX 12 needs macOS 26 or later."), error: true); return
+        }
+        dx12Prompt = nil
+        dx12Install = DX12Install()
+        let paths = paths
+        Task {
+            do {
+                try await DX12Engine.install(paths) { p in
+                    Task { @MainActor in
+                        self.dx12Install?.progress = p
+                        if p >= 1 { self.dx12Install?.phase = .unpacking }
+                    }
+                }
+                dx12Install = nil
+                refreshDX12()
+                wine.appendLog("DirectX 12 engine \(DX12Engine.version) installed")
+                showToast(String(localized: "DirectX 12 is ready."))
+                if let game { play(game) }
+            } catch {
+                dx12Install = nil
+                refreshDX12()
+                if !(error is CancellationError) {
+                    showToast(String(localized: "The DirectX 12 engine couldn't be installed: \(error.localizedDescription)"), error: true)
+                }
+            }
+        }
+    }
+
+    func removeDX12() {
+        Task {
+            if wine.currentEngine == .dx12 {
+                busyMessage = "Closing Steam…"
+                try? await steam.shutdown()
+                steamRunning = false
+                busyMessage = nil
+            }
+            await wine.killAll()
+            DX12Engine.remove(paths)
+            refreshDX12()
+            showToast(String(localized: "DirectX 12 engine removed."))
+        }
     }
 
     var hasAntiCheatFreeMode: (Game) -> Bool { { GameLauncher.antiCheatFree[$0.appID] != nil } }
@@ -241,7 +318,8 @@ final class AppModel {
             } else if current == .launching, let deadline = launchDeadline[game.appID], now > deadline {
                 activity[game.appID] = .idle
                 launchDeadline[game.appID] = nil
-                showToast(String(localized: "\(game.name) didn't open. Check the Steam window."), error: true)
+                showToast(game.isCustom ? String(localized: "\(game.name) didn't open.")
+                                        : String(localized: "\(game.name) didn't open. Check the Steam window."), error: true)
             }
         }
         scanCounter += 1
@@ -272,11 +350,20 @@ final class AppModel {
             }
             return
         }
-        if graphics(for: game)?.api == .dx12 {
-            showToast(String(localized: "\(game.name) uses DirectX 12, which Cider doesn't support yet. It may not start."), error: true)
+        if graphics(for: game)?.api == .dx12 && settings(for: game).engine != .standard && !dx12Installed {
+            if DX12Engine.isSupported {
+                // Offer the DirectX 12 engine; the game starts once it's installed.
+                dx12Prompt = game
+                return
+            }
+            showToast(String(localized: "\(game.name) uses DirectX 12, which needs macOS 26 or later. It may not start."), error: true)
+        }
+        if let ac = GameLauncher.antiCheatFree[game.appID] == nil ? GameLauncher.antiCheat(in: game.installDir) : nil {
+            showToast(String(localized: "\(game.name) uses \(ac), which doesn't run on a Mac. It will probably not start or close at once."), error: true)
         }
         activity[game.appID] = .launching
-        launchDeadline[game.appID] = Date().addingTimeInterval(240)
+        // Games outside Steam open quickly: if nothing shows up within a minute, say so.
+        launchDeadline[game.appID] = Date().addingTimeInterval(game.isCustom ? 60 : 240)
         let session = session(for: game)
         let current = state.lastSession
         var args = settings(for: game).extraArguments.split(separator: " ").map(String.init)
@@ -292,8 +379,16 @@ final class AppModel {
             if !extra.isEmpty && !args.contains(extra[0]) { args += extra }
         }
         if game.isCustom {
+            let store = customGame(for: game)?.store
             Task {
                 do {
+                    if let store {
+                        // Epic and GOG games start through their store's tool (Epic adds its sign-in arguments).
+                        let info = try await StoreClient(store.kind, paths: paths).launchInfo(store)
+                        try await launcher.launchCustom(game, session: session, current: current, extraArgs: info.arguments + args,
+                                                        executable: info.exe, workingDirectory: info.workingDirectory)
+                        return
+                    }
                     try await launcher.launchCustom(game, session: session, current: current, extraArgs: args)
                 } catch {
                     activity[game.appID] = .idle
@@ -359,6 +454,15 @@ final class AppModel {
     var pendingInstallerChoice: URL?
     /// The uninstall waiting for the user's confirmation.
     var pendingUninstall: Uninstaller.Plan?
+
+    // Epic Games and GOG (see AppModel+Stores.swift)
+    var storeAccounts: [StoreKind: String] = [:]
+    var storeLibraries: [StoreKind: [StoreGame]] = [:]
+    var storeLoading: Set<StoreKind> = []
+    var storeErrors: [StoreKind: String] = [:]
+    var storeDownload: StoreDownload?
+    var storeLogin: StoreKind?
+    var storeTask: Task<Void, Never>?
 
     struct InstallerOutcome: Equatable {
         var name: String
@@ -535,6 +639,7 @@ final class AppModel {
             wine.appendLog("Uninstalling \(game.name): \(plan.targets.map(\.path).joined(separator: ", "))")
             let targets = plan.targets
             let failed = await Task.detached(priority: .userInitiated) { Uninstaller.delete(targets) }.value
+            if let store = customGame(for: game)?.store { await StoreClient(store.kind, paths: paths).forget(store) }
             forget(game)
             busyMessage = nil
             if failed.isEmpty {
@@ -962,7 +1067,7 @@ final class AppModel {
             busyMessage = "Repairing the environment…"
             await wine.killAll()
             var opts = WineEnvironment.Options()
-            opts.extra["WINEDLLOVERRIDES"] = "mscoree,mshtml="
+            opts.engine = .standard
             _ = try? await wine.run(["wineboot", "-u"], options: opts, timeout: 600)
             await wine.waitForServer(timeout: 120)
             try? await steam.applyPrefixDefaults(language: language)

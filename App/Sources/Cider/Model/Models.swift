@@ -40,6 +40,8 @@ struct CustomGame: Codable, Hashable, Sendable, Identifiable {
     var artworkAppID: Int?
     var sizeBytes: Int64 = 0
     var addedAt = Date()
+    /// Installed from the Epic Games Store or GOG (started through the store's tool).
+    var store: StoreRef?
 
     /// Stable negative number so custom games never clash with Steam app ids.
     var numericID: Int {
@@ -80,6 +82,8 @@ struct GameSettings: Codable, Hashable, Sendable {
     /// Render-resolution divisor (1.5 = 67 %, 2 = 50 %): Windows sees a smaller screen and
     /// macOS scales the game up (nil or 1 = native).
     var renderScale: Double?
+    /// Which Wine runs the game (nil: automatic, the DirectX 12 engine for DirectX 12 games).
+    var engine: WineEngine?
 }
 
 enum DisplayMode: Codable, Hashable, Sendable {
@@ -192,4 +196,6 @@ struct SteamSession: Codable, Hashable, Sendable {
     var msync: Bool
     var resizable: Bool?
     var renderScale: Double?
+    /// Which Wine runs Steam and its games (nil: Cider's own).
+    var engine: WineEngine?
 }

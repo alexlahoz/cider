@@ -61,10 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The runtime comes from a downloaded (quarantined) DMG: clear the flag on our own
         // bundled Wine so macOS doesn't block its helper binaries one by one.
         let runtime = CiderPaths.shared.runtime.path
+        let tools = Bundle.main.resourceURL!.appendingPathComponent("tools").path
         DispatchQueue.global(qos: .utility).async {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-            p.arguments = ["-dr", "com.apple.quarantine", runtime]
+            p.arguments = ["-dr", "com.apple.quarantine", runtime, tools]
             p.standardError = FileHandle.nullDevice
             try? p.run()
         }

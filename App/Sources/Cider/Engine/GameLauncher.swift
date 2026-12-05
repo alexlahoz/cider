@@ -26,6 +26,20 @@ final class GameLauncher: @unchecked Sendable {
     struct Fixes: Sendable {
         var executables: [String] = []
         var dlls: [String] = []
+        /// The game ships Easy Anti-Cheat or BattlEye, which don't run on a Mac.
+        var antiCheat: String?
+    }
+
+    /// Anti-cheat a game folder ships (Easy Anti-Cheat, BattlEye), unless Cider knows a way around it.
+    static func antiCheat(in dir: URL) -> String? {
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        let lower = Set(names.map { $0.lowercased() })
+        if lower.contains("easyanticheat") || lower.contains("start_protected_game.exe") || lower.contains("easyanticheat_eos_setup.exe") {
+            return "Easy Anti-Cheat"
+        }
+        if lower.contains("battleye") || names.contains(where: { $0.lowercased().hasSuffix("_be.exe") }) { return "BattlEye" }
+        return nil
     }
 
     /// Scans the game folder: which of `nativeFirstDLLs` it ships and which executables it has.
@@ -47,6 +61,7 @@ final class GameLauncher: @unchecked Sendable {
         }
         fixes.executables = exes.sorted()
         fixes.dlls = dlls.sorted()
+        if Self.antiCheatFree[game.appID] == nil { fixes.antiCheat = Self.antiCheat(in: game.installDir) }
         return fixes
     }
 
@@ -96,6 +111,7 @@ final class GameLauncher: @unchecked Sendable {
         let winGameDir = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\\(game.installDir.lastPathComponent)"
         let exe = winGameDir + "\\" + relativeExe
         var opts = WineEnvironment.Options()
+        opts.engine = session.engine ?? .standard
         opts.fpsHUD = session.fpsHUD
         opts.msync = session.msync
         opts.resizableWindows = session.resizable ?? true
@@ -111,16 +127,19 @@ final class GameLauncher: @unchecked Sendable {
 
     /// Runs a game added from outside Steam. Steam keeps running unless it was started with a
     /// different display configuration (Windows shares screen geometry between all programs).
-    func launchCustom(_ game: Game, session: SteamSession, current: SteamSession?, extraArgs: [String]) async throws {
-        guard let exe = game.customExe else { return }
+    func launchCustom(_ game: Game, session: SteamSession, current: SteamSession?, extraArgs: [String],
+                      executable: URL? = nil, workingDirectory: URL? = nil) async throws {
+        guard let exe = executable ?? game.customExe else { return }
         await applyFixes(for: game)
         if steam.isSteamRunning(), let current,
            current.desktop != session.desktop || (current.renderScale ?? 1) != (session.renderScale ?? 1)
-            || (current.resizable ?? true) != (session.resizable ?? true) {
+            || (current.resizable ?? true) != (session.resizable ?? true)
+            || (current.engine ?? .standard) != (session.engine ?? .standard) {
             wine.appendLog("Closing Steam: \(game.name) needs a different display configuration")
             try await steam.shutdown()
         }
         var opts = WineEnvironment.Options()
+        opts.engine = session.engine ?? .standard
         opts.fpsHUD = session.fpsHUD
         opts.msync = session.msync
         opts.resizableWindows = session.resizable ?? true
@@ -133,7 +152,7 @@ final class GameLauncher: @unchecked Sendable {
         }
         args += extraArgs
         wine.appendLog("Launching \(game.name) (outside Steam): \(exe.path)")
-        try wine.spawn(args, options: opts, cwd: exe.deletingLastPathComponent())
+        try wine.spawn(args, options: opts, cwd: workingDirectory ?? exe.deletingLastPathComponent())
     }
 
     /// True when a process of the game is running (matched by its install folder).

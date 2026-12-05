@@ -47,6 +47,20 @@ No Apple D3DMetal / Game Porting Toolkit components are included.
 Shipped as `libMoltenVK.dylib` inside the Gcenx Wine build. License: `MoltenVK-LICENSE.txt`.
 https://github.com/KhronosGroup/MoltenVK
 
+## legendary and gogdl — GPL-3.0
+Shipped unmodified in `Cider.app/Contents/Resources/tools/` to install and start Epic Games Store
+and GOG games. License text: `tools/LICENSE-GPL-3.0.txt`. Sources:
+https://github.com/derrod/legendary (release 0.21.1) and
+https://github.com/Heroic-Games-Launcher/heroic-gogdl (release v1.4.1).
+
+## DirectX 12 engine (optional download)
+Not part of Cider.app; downloaded only when the user asks for it. It contains a Wine build with
+CrossOver's changes (https://github.com/dappermint/winecx-gptk, LGPL-2.1-or-later) and Apple's
+D3DMetal from the Game Porting Toolkit, redistributed unmodified and non-commercially under Apple's
+license (`licenses/apple-gptk/` in Cider's repository, and `licenses/` inside the engine).
+Built by `scripts/build-dx12-engine.sh`.
+
 ## Trademarks
 Steam and the Steam logo are trademarks of Valve Corporation. Windows and DirectX are
-trademarks of Microsoft. Cider is not affiliated with Valve, Microsoft or Apple.
+trademarks of Microsoft. Epic Games is a trademark of Epic Games, Inc. GOG is a trademark of
+CD PROJEKT S.A. Cider is not affiliated with Valve, Microsoft, Apple, Epic Games or GOG.

@@ -3,6 +3,18 @@
 All notable changes to Cider are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.7.0] — 2026-12-05
+
+### Added
+- **DirectX 12.** DirectX 12 games run with Apple's D3DMetal (from the Game Porting Toolkit) in an optional second engine, a Wine build with CrossOver's changes. Cider offers it the first time a DirectX 12 game is played (192 MB download, about 930 MB on disk; Settings → Graphics to install or remove it). It shares Cider's Windows with the normal engine, so Steam, games, saves and the Steam login are the same; Steam restarts on the right engine when needed. A per-game *Graphics engine* setting picks the engine by hand. Needs macOS 26 or later.
+- **Epic Games and GOG.** New sections in the sidebar: sign in with the store's own page, see your library (including Epic's free games) and install games into Cider. Installed games go to the library with their cover art and start through the store's tool, so Epic games get their sign-in. Uses the open-source tools Heroic uses on Linux, legendary and gogdl, bundled in Cider.
+- Games that ship Easy Anti-Cheat or BattlEye say so on their page and when you press Play: those anti-cheats don't run on a Mac, so the game will most likely not start.
+- **Controllers.** Settings → Controllers lists the controllers connected to the Mac (with battery) and *Test in Windows* shows which ones Windows games see. A game's page shows the connected controller and whether the game supports controllers.
+
+### Fixed
+- Games from outside Steam (and from Epic or GOG) said "Opening Steam and the game…"; they now say "Opening <game>…", and if nothing opens within a minute Cider says so instead of waiting four minutes.
+- Epic Games games didn't start: legendary looked for CrossOver on macOS. Sign-in codes are no longer written to Cider's log.
+
 ## [1.6.0] — 2026-12-05
 
 ### Added

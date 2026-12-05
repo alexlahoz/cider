@@ -18,6 +18,81 @@ final class WineEnvironment: @unchecked Sendable {
         /// Windows sees the screen this many times smaller; macOS scales windows up (patched winemac).
         var renderScale: Double?
         var extra: [String: String] = [:]
+        /// Which Wine runs it (nil: the one the prefix is already running on).
+        var engine: WineEngine?
+    }
+
+    // MARK: engines
+
+    private var engineMarker: URL { paths.prefix.appendingPathComponent(".cider-engine") }
+
+    /// The engine the prefix's programs run on (or last ran on).
+    var currentEngine: WineEngine {
+        (try? String(contentsOf: engineMarker, encoding: .utf8)).flatMap { WineEngine(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? .standard
+    }
+
+    /// The engine that will actually run: the DirectX 12 one only when it is installed.
+    func resolve(_ engine: WineEngine?) -> WineEngine {
+        let e = engine ?? currentEngine
+        return e == .dx12 && !DX12Engine.isInstalled(paths) ? .standard : e
+    }
+
+    func wineRoot(_ engine: WineEngine) -> URL { engine == .dx12 ? DX12Engine.wineRoot(paths) : paths.wineRoot }
+    func wineBinary(_ engine: WineEngine) -> URL { wineRoot(engine).appendingPathComponent("bin/wine") }
+    func wineserverBinary(_ engine: WineEngine) -> URL { wineRoot(engine).appendingPathComponent("bin/wineserver") }
+
+    /// Gets the prefix ready for `engine`. Both engines share it, but only one can run at a time
+    /// (each has its own wineserver), and each would otherwise "update" the prefix to its own
+    /// Wine version every time the other one had used it.
+    func prepare(_ engine: WineEngine) {
+        guard paths.prefixExists else { return }
+        let fm = FileManager.default
+        let previous = currentEngine
+        if previous != engine {
+            // Stop whatever runs on the other engine (a no-op when nothing does).
+            let p = Process()
+            p.executableURL = wineserverBinary(previous)
+            p.arguments = ["-k"]
+            p.environment = ["WINEPREFIX": paths.prefix.path]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                let deadline = Date().addingTimeInterval(15)
+                while p.isRunning && Date() < deadline { usleep(100_000) }
+            }
+            usleep(500_000)
+            try? engine.rawValue.write(to: engineMarker, atomically: true, encoding: .utf8)
+            appendLog("Engine: \(previous.rawValue) → \(engine.rawValue)")
+        }
+        let stamp = paths.prefix.appendingPathComponent(".update-timestamp")
+        let saved = paths.prefix.appendingPathComponent(".cider-update-timestamp")
+        let content = (try? String(contentsOf: stamp, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if engine == .dx12 {
+            // The DirectX 12 engine never updates the prefix: Cider's own Wine owns it.
+            if content != "disable" {
+                try? (content ?? "").write(to: saved, atomically: true, encoding: .utf8)
+                try? "disable\n".write(to: stamp, atomically: true, encoding: .utf8)
+            }
+            // CrossOver keeps the Windows user's files in C:\users\crossover: make that the same
+            // folder, so Steam's login, settings and saves are the same on both engines.
+            let users = paths.driveC.appendingPathComponent("users", isDirectory: true)
+            let link = users.appendingPathComponent("crossover")
+            if (try? fm.destinationOfSymbolicLink(atPath: link.path)) != NSUserName() {
+                if fm.fileExists(atPath: link.path) {
+                    let old = users.appendingPathComponent("crossover-\(Int(Date().timeIntervalSince1970))")
+                    if (try? fm.destinationOfSymbolicLink(atPath: link.path)) != nil { try? fm.removeItem(at: link) }
+                    else { try? fm.moveItem(at: link, to: old) }
+                }
+                try? fm.createSymbolicLink(atPath: link.path, withDestinationPath: NSUserName())
+            }
+        } else if content == "disable" {
+            let previousStamp = (try? String(contentsOf: saved, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let previousStamp, !previousStamp.isEmpty {
+                try? (previousStamp + "\n").write(to: stamp, atomically: true, encoding: .utf8)
+            } else {
+                try? fm.removeItem(at: stamp)
+            }
+        }
     }
 
     func environment(_ options: Options = Options()) -> [String: String] {
@@ -39,10 +114,18 @@ final class WineEnvironment: @unchecked Sendable {
         if let scale = options.renderScale, scale > 1 {
             env["CIDER_RENDER_SCALE"] = String(scale)
         }
-        env["PATH"] = paths.wineRoot.appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        let engine = resolve(options.engine)
+        env["PATH"] = wineRoot(engine).appendingPathComponent("bin").path + ":/usr/bin:/bin:/usr/sbin:/sbin"
+        if engine == .dx12 {
+            // CrossOver's Wine reports the user as "crossover" unless told otherwise, which would
+            // change Windows' per-user encryption keys (and log Steam out).
+            env["CX_REPORT_REAL_USERNAME"] = "1"
+        }
         for (k, v) in options.extra { env[k] = v }
         // winemenubuilder turns Windows shortcuts into Mac apps and menu entries: never wanted.
-        let overrides = [env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d"].compactMap { $0 }.filter { !$0.isEmpty }
+        // Wine Mono and Gecko are not shipped: without this, a prefix update stops on a dialog
+        // offering to download them.
+        let overrides = [env["WINEDLLOVERRIDES"], "winemenubuilder.exe=d", "mscoree,mshtml="].compactMap { $0 }.filter { !$0.isEmpty }
         env["WINEDLLOVERRIDES"] = overrides.joined(separator: ";")
         return env
     }
@@ -66,7 +149,11 @@ final class WineEnvironment: @unchecked Sendable {
     @discardableResult
     func spawn(_ args: [String], options: Options = Options(), cwd: URL? = nil,
                onExit: (@Sendable (Int32) -> Void)? = nil) throws -> Process {
-        try launch(executable: paths.wine, args: args, options: options, cwd: cwd, onExit: onExit)
+        let engine = resolve(options.engine)
+        prepare(engine)
+        var opts = options
+        opts.engine = engine
+        return try launch(executable: wineBinary(engine), args: args, options: opts, cwd: cwd, onExit: onExit)
     }
 
     @discardableResult
@@ -84,7 +171,7 @@ final class WineEnvironment: @unchecked Sendable {
         if let onExit {
             p.terminationHandler = { proc in onExit(proc.terminationStatus) }
         }
-        appendLog("$ \(executable.lastPathComponent) \(args.joined(separator: " "))")
+        appendLog("$ \(executable.lastPathComponent) \(Self.redacted(args).joined(separator: " "))")
         try p.run()
         try? log?.close()
         return p
@@ -93,7 +180,11 @@ final class WineEnvironment: @unchecked Sendable {
     /// Runs `wine <args>` and waits for it to finish.
     @discardableResult
     func run(_ args: [String], options: Options = Options(), timeout: TimeInterval? = nil) async throws -> Int32 {
-        try await runExecutable(paths.wine, args: args, options: options, timeout: timeout)
+        let engine = resolve(options.engine)
+        prepare(engine)
+        var opts = options
+        opts.engine = engine
+        return try await runExecutable(wineBinary(engine), args: args, options: opts, timeout: timeout)
     }
 
     @discardableResult
@@ -119,7 +210,7 @@ final class WineEnvironment: @unchecked Sendable {
     func capture(_ args: [String], timeout: TimeInterval = 20) async -> String {
         await withCheckedContinuation { (cont: CheckedContinuation<String, Never>) in
             let p = Process()
-            p.executableURL = paths.wine
+            p.executableURL = wineBinary(resolve(nil))
             p.arguments = args
             p.environment = environment()
             let pipe = Pipe()
@@ -166,10 +257,13 @@ final class WineEnvironment: @unchecked Sendable {
 
     func killAll() async {
         _ = try? await runExecutable(paths.wineserver, args: ["-k"], timeout: 20)
+        if DX12Engine.isInstalled(paths) {
+            _ = try? await runExecutable(wineserverBinary(.dx12), args: ["-k"], timeout: 20)
+        }
     }
 
     func waitForServer(timeout: TimeInterval = 300) async {
-        _ = try? await runExecutable(paths.wineserver, args: ["-w"], timeout: timeout)
+        _ = try? await runExecutable(wineserverBinary(resolve(nil)), args: ["-w"], timeout: timeout)
     }
 
     // MARK: registry
@@ -181,6 +275,17 @@ final class WineEnvironment: @unchecked Sendable {
         try text.data(using: .utf8)!.write(to: file)
         try await run(["regedit", "/S", Self.windowsPath(file)], timeout: 60)
         try? FileManager.default.removeItem(at: file)
+    }
+
+    /// Arguments as written to the log: sign-in codes and tokens (Epic's -AUTH_PASSWORD…) hidden.
+    static func redacted(_ args: [String]) -> [String] {
+        args.map { a in
+            let lower = a.lowercased()
+            guard let eq = a.firstIndex(of: "="),
+                  ["password", "token", "epicovt", "auth_login", "epicuserid", "epicusername"].contains(where: lower.contains)
+            else { return a }
+            return String(a[...eq]) + "…"
+        }
     }
 
     /// Unix path as seen from Windows through the Z: drive.

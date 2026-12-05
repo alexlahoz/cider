@@ -220,6 +220,9 @@ cp "$KERNELBASE" "$OUT/wine/lib/wine/x86_64-windows/kernelbase.dll"
 cp "$DXMT_OUT/x86_64-unix/winemetal.so" "$OUT/wine/lib/wine/x86_64-unix/"
 cp "$DXMT_OUT"/x86_64-windows/*.dll "$OUT/wine/lib/wine/x86_64-windows/"
 cp "$WRAPPER" "$OUT/steamwebhelper.exe"
+# Controller test (Settings → Controllers → Test in Windows)
+x86_64-w64-mingw32-gcc -O2 -s -Wl,--no-insert-timestamp -o "$OUT/cider-padtest.exe" \
+  "$ROOT/runtime-src/padtest/padtest.c" -lxinput -ldinput8 -ldxguid -lole32
 
 # Licenses
 L="$OUT/licenses"; mkdir -p "$L"

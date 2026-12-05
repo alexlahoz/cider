@@ -308,7 +308,9 @@ enum Fmt {
             return ("DirectX \(info.api == .dx11 ? "11" : "10")", String(localized: "Limited compatibility"), false)
         case .dx9: return ("DirectX 9", String(localized: "Supported"), true)
         case .dx8: return ("DirectX 8", String(localized: "Supported"), true)
-        case .dx12: return ("DirectX 12", String(localized: "Not supported"), false)
+        case .dx12:
+            let ready = DX12Engine.isInstalled(.shared)
+            return ("DirectX 12 → Metal", ready ? String(localized: "With D3DMetal") : String(localized: "Needs the DirectX 12 engine"), ready)
         case .vulkan: return ("Vulkan → Metal", String(localized: "Supported"), true)
         case .openGL: return ("OpenGL", String(localized: "Supported"), true)
         case .unknown: return (String(localized: "Unknown"), bits, true)

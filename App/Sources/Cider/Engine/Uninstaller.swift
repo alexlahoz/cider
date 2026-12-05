@@ -53,7 +53,7 @@ enum Uninstaller {
             "windows", "users", "programdata", "program files", "program files (x86)", "common files",
             "microsoft", "windows nt", "internet explorer", "windows media player", "steam", "temp",
             "public", "appdata", "local", "locallow", "roaming", "programs", "desktop", "documents",
-            "downloads", "games", "gog games", "steamapps", "common", "my games", "saved games", "start menu",
+            "downloads", "games", "gog games", "epic games", "steamapps", "common", "my games", "saved games", "start menu",
             NSUserName().lowercased(),
         ]
         return shared.contains(name.lowercased())

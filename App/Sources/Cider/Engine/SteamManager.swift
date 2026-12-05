@@ -104,7 +104,7 @@ final class SteamManager: @unchecked Sendable {
         paths.ensureDirectories()
         // Mono and Gecko are not shipped: disable them so wineboot doesn't offer to download them.
         var opts = WineEnvironment.Options()
-        opts.extra["WINEDLLOVERRIDES"] = "mscoree,mshtml="
+        opts.engine = .standard
         try await wine.run(["wineboot", "--init"], options: opts, timeout: 600)
         await wine.waitForServer(timeout: 120)
         try await applyPrefixDefaults(language: language)
@@ -335,6 +335,7 @@ final class SteamManager: @unchecked Sendable {
         "ActiveUser"=dword:00000000
         """)
         var opts = WineEnvironment.Options()
+        opts.engine = session.engine ?? .standard
         opts.fpsHUD = session.fpsHUD
         opts.msync = session.msync
         opts.resizableWindows = session.resizable ?? true

@@ -185,10 +185,17 @@ struct GameDetailView: View {
 
     @ViewBuilder
     private var statusLine: some View {
+        if let pad = Controllers.shared.pads.first, (model.activity[game.appID] ?? .idle) == .idle {
+            Label(pad.name, systemImage: pad.symbol)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .glassCapsule()
+                .help("Controller connected")
+        }
         switch model.activity[game.appID] ?? .idle {
         case .running: EmptyView()
         case .launching:
-            Text("Opening Steam and the game…").font(.callout).foregroundStyle(.secondary)
+            Text(game.isCustom ? "Opening \(game.name)…" : "Opening Steam and the game…").font(.callout).foregroundStyle(.secondary)
         case .idle:
             if game.isUpdating {
                 StatusPill(kind: .updating, text: "Updating")
@@ -274,6 +281,11 @@ struct GameDetailView: View {
                 } else {
                     HStack { ProgressView().controlSize(.small); Text("Analyzing the game…").foregroundStyle(.secondary) }
                 }
+                if let ac = fixes?.antiCheat {
+                    FixRow(symbol: "exclamationmark.shield", title: "Anti-cheat",
+                           detail: String(localized: "Uses \(ac), which doesn't run on a Mac: the game will probably not start. Its online servers require it."))
+                }
+                FixRow(symbol: "gamecontroller", title: "Controller", detail: controllerDetail)
                 if model.skipsAntiCheat(game) {
                     FixRow(symbol: "shield.slash", title: "Anti-cheat",
                            detail: String(localized: "Opens directly in anti-cheat-free mode."))
@@ -293,6 +305,19 @@ struct GameDetailView: View {
         .glassSurface(cornerRadius: 22)
     }
 
+    /// Combines what the game supports (from its store page) with the controllers connected now.
+    private var controllerDetail: String {
+        let pad = Controllers.shared.pads.first
+        let support: String? = switch details?.controllerSupport {
+        case "full": String(localized: "The game supports controllers.")
+        case "partial": String(localized: "The game partly supports controllers (some menus need the mouse).")
+        case .some: nil
+        case .none: details == nil ? nil : String(localized: "The game doesn't say it supports controllers: keyboard and mouse.")
+        }
+        let connected = pad.map { String(localized: "\($0.name) connected.") } ?? String(localized: "No controller connected.")
+        return [connected, support].compactMap { $0 }.joined(separator: " ")
+    }
+
     private var graphicsDetail: String {
         guard let info = model.graphics(for: game) else { return String(localized: "Analyzing…") }
         switch info.api {
@@ -301,7 +326,10 @@ struct GameDetailView: View {
                 ? String(localized: "Translated to Metal, your Mac's graphics technology, at full performance.")
                 : String(localized: "Older 32-bit game: limited compatibility, it may run slowly.")
         case .dx9, .dx8: return String(localized: "Translated to your Mac's graphics technology.")
-        case .dx12: return String(localized: "Uses DirectX 12, which Cider doesn't support yet: it may not start.")
+        case .dx12:
+            return model.dx12Installed
+                ? String(localized: "Uses DirectX 12: Cider runs it with Apple's D3DMetal.")
+                : String(localized: "Uses DirectX 12: press Play and Cider will offer to download the DirectX 12 engine.")
         case .vulkan: return String(localized: "Translated to Metal, your Mac's graphics technology.")
         case .openGL: return String(localized: "Uses your Mac's graphics technology directly.")
         case .unknown: return String(localized: "Standard setup.")
@@ -488,6 +516,19 @@ struct GameSettingsCard: View {
                 }
             }
             Divider().opacity(0.5)
+            SettingLine(title: "Graphics engine", subtitle: engineHint) {
+                Picker("", selection: Binding(
+                    get: { s.engine },
+                    set: { v in model.updateSettings(for: game) { $0.engine = v } })) {
+                    Text("Automatic").tag(WineEngine?.none)
+                    Divider()
+                    Text("DirectX 9–11 (DXMT)").tag(WineEngine?.some(.standard))
+                    Text("DirectX 12 (D3DMetal)").tag(WineEngine?.some(.dx12))
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            Divider().opacity(0.5)
             SettingLine(title: "Show FPS", subtitle: "Shows frames per second while you play") {
                 Toggle("", isOn: Binding(
                     get: { s.fpsHUD ?? model.state.settings.fpsHUD },
@@ -512,6 +553,15 @@ extension GameSettingsCard {
         }
         let w = Int((screen.width / scale).rounded()), h = Int((screen.height / scale).rounded())
         return "In full screen it renders at \(String(w))×\(String(h)). Steam will look enlarged too"
+    }
+
+    var engineHint: LocalizedStringKey {
+        if model.settings(for: game).engine == .dx12 && !model.dx12Installed {
+            return "Download the DirectX 12 engine in Settings to use it"
+        }
+        return model.effectiveEngine(for: game) == .dx12
+            ? "Apple's D3DMetal. Steam restarts with it when needed"
+            : "Cider's own engine, best for DirectX 9, 10 and 11"
     }
 
     var windowedHint: LocalizedStringKey {
