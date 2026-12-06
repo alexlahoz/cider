@@ -237,19 +237,6 @@ html[data-lang="en"] .lang [data-v="en"] { color: var(--accent-ink); background:
   .tour__tabs button { flex: 0 0 min(78%, 300px); scroll-snap-align: start; border-color: var(--line); }
 }
 
-/* ---------- Tested band ---------- */
-.tested { position: relative; isolation: isolate; min-height: clamp(460px, 68vh, 760px); display: flex; align-items: flex-end; padding: 120px 0 96px; overflow: hidden; }
-.tested__bg { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); max-width: none; object-fit: cover; object-position: center 30%; z-index: -2; filter: blur(7px) saturate(1.15); transform: scale(1.06); }
-.tested::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, var(--bg) 0%, rgb(7 18 11 / .25) 35%, rgb(7 18 11 / .55) 65%, var(--bg) 100%), linear-gradient(90deg, rgb(7 18 11 / .7), transparent 70%); }
-.tested .h2 { max-width: 14ch; }
-.tested .lead { color: #c9d6c5; max-width: 46ch; }
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .tested__bg { animation: drift linear both; animation-timeline: view(); animation-range: cover; }
-    @keyframes drift { from { transform: scale(1.14) translateY(-3%); } to { transform: scale(1.14) translateY(3%); } }
-  }
-}
-
 /* ---------- Engine ---------- */
 .pipeline { list-style: none; margin: 56px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; counter-reset: none; }
 .pipeline li { position: relative; padding: 24px 28px 24px 0; display: grid; gap: 6px; align-content: start; }
